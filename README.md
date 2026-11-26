@@ -728,7 +728,8 @@ SDK-backed visits can supply VPN/proxy, cloud-hosting and Tor signals, with VPN/
 
 - **Node.js SDK** — [`@sentinelsup/sdk`](https://github.com/sentinelsup/maskbreak-node) on npm
 - **API docs** — [maskbreak.com/api](https://maskbreak.com/api)
-- **Free IP lookup tool** — [maskbreak.com/ip-lookup](https://maskbreak.com/ip-lookup)
+- [Test your connection](https://maskbreak.com/#scanner)
+- [Look up an IP address with the API](https://maskbreak.com/api#lookup)
 
 ## License
 

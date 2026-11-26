@@ -475,8 +475,8 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_the_package_and_the_module_agree_on_0_4_2(self):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.4.2")
-        self.assertEqual(sentinel_module.__version__, "0.4.2")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.4.3")
+        self.assertEqual(sentinel_module.__version__, "0.4.3")
 
 
 if __name__ == "__main__":
