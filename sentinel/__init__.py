@@ -539,7 +539,7 @@ class Sentinel:
 
         Wraps ``GET /v1/lookup/{ip}``. Useful for batch scoring, log
         enrichment, and server-side screening. Has its own monthly
-        allowance, 10x the plan's checks (no plan has an hourly limit since
+        allowance, 30x the plan's checks (no plan has an hourly limit since
         2026-10-29).
 
         Args:
