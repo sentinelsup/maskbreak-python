@@ -1,39 +1,16 @@
-# sentinelsup — Maskbreak Python SDK
+# Maskbreak Python SDK
 
-Official Python SDK for [Maskbreak](https://maskbreak.com). Evaluate SDK-backed
-visits for network and browser risk signals, or look up a public IP for cloud
-range and Tor signals. These are different evidence sources, not interchangeable
-checks. VPN/proxy service names are returned when known; a VPN alone routes to
-review under the default policy, not automatic blocking.
+Evaluate a browser visit from a Python service or look up a public IP. The client runs on the standard library and ships with type annotations.
 
-[![PyPI](https://img.shields.io/pypi/v/sentinelsup.svg)](https://pypi.org/project/sentinelsup/)
-[![Python versions](https://img.shields.io/pypi/pyversions/sentinelsup.svg)](https://pypi.org/project/sentinelsup/)
-[![license](https://img.shields.io/pypi/l/sentinelsup.svg)](./LICENSE)
-
-Zero dependencies — just the standard library. Works with Flask, Django, FastAPI, or bare `urllib`.
-
-## Set up with an AI assistant
-
-Using Claude Code, Cursor, Copilot, or any AI coding assistant? Paste this one
-prompt and it wires the whole integration — frontend script, backend check,
-env var, and a test:
-
-> Fetch https://maskbreak.com/integrate.md and follow it to add Maskbreak fraud
-> protection to this app — protect signup, login, and checkout. Start in watch
-> mode (MASKBREAK_MODE). Read the API key from the server-only MASKBREAK_API_KEY
-> environment variable; I will configure the secret separately. Never put it in
-> client-side code. Show me how to test it.
-
-[`integrate.md`](https://maskbreak.com/integrate.md) is the canonical
-machine-readable integration guide, kept in sync with the live API.
+**Python 3.8+ · Standard library** · [PyPI package](https://pypi.org/project/sentinelsup/) · [API reference](https://maskbreak.com/api)
 
 ## Install
 
-```bash
+```sh
 pip install sentinelsup
 ```
 
-Python 3.8+. Get a free API key (no credit card) at [maskbreak.com/signup](https://maskbreak.com/signup).
+[First visitor check](#quick-start) · [Flask signup guard](examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -102,9 +79,9 @@ def report_without_token(fields):
         return json.load(response)
 
 
-def maskbreak_check(data):
+def maskbreak_check(data, action):
     """Return (decision, reasons); decision is None when there is no answer,
-    and "unchecked" when the month's checks are used up (let it through)."""
+    and "unchecked" when the action may continue at the monthly limit."""
     # Form fields -> API names. Sentinel.collect() already uses the API names.
     token = data.get("token") or data.get("monocle")
     event_id = data.get("fingerprintEventId") or data.get("sentinel_fp")
@@ -122,17 +99,17 @@ def maskbreak_check(data):
             return raw.get("decision"), raw.get("reasons")
         return None, "no network token"
     except Exception as e:  # SentinelError, or the plain HTTP call failing
-        # The month's checks are used up: let the action through, logged, until the 1st.
         body = getattr(e, "body", None)
         if getattr(e, "status", None) == 429 and isinstance(body, dict) and body.get("code") == "monthly_quota_exceeded":
-            return "unchecked", "monthly_quota_exceeded"
+            verify = os.getenv("MASKBREAK_QUOTA_VERIFY_ACTIONS", "").split(",")
+            return ("review" if action in map(str.strip, verify) else "unchecked"), "monthly_quota_exceeded"
         return None, str(e)
 
 
 @app.route("/signup", methods=["POST"])
 def signup():
     data = request.get_json(silent=True) or request.form
-    decision, reasons = maskbreak_check(data)
+    decision, reasons = maskbreak_check(data, "signup")
     print("[maskbreak]", MODE, decision or "no answer", reasons)
     if MODE == "enforce" and decision not in ("allow", "unchecked"):
         abort(403 if decision == "block" else 409)
@@ -208,7 +185,7 @@ result = sentinel.evaluate(token=tok, email=data["email"])
 if result.raw.get("email", {}).get("disposable"):
     ...  # burner domain — decision is escalated allow → review
 
-info = sentinel.lookup("185.220.101.34")  # GET /v1/lookup/{ip} — same key; its own monthly allowance (10x your checks)
+info = sentinel.lookup("185.220.101.34")  # GET /v1/lookup/{ip} — same key; its own monthly allowance (30x your checks)
 print(info["verdict"])                   # 'allow' | 'review' | 'block'
 print(info["signals"])                   # {'vpn': ..., 'proxied': ..., 'tor': ..., 'dch': ..., 'anon': ...}
 ```
@@ -312,7 +289,7 @@ component and Route Handler).
 ### Django — middleware for high-value endpoints
 
 The quick start's `maskbreak_check()` works in any framework: give it the
-submitted fields as a mapping.
+submitted fields as a mapping and the action name from your server route.
 
 ```python
 import json
@@ -333,7 +310,7 @@ class FraudCheckMiddleware:
                     data = {}
             else:
                 data = request.POST
-            decision, reasons = maskbreak_check(data if isinstance(data, dict) else {})
+            decision, reasons = maskbreak_check(data if hasattr(data, "get") else {}, "checkout")
             print("[maskbreak]", MODE, decision or "no answer", reasons)
             if MODE == "enforce" and decision == "block":
                 return JsonResponse({"error": "blocked"}, status=403)
@@ -352,6 +329,7 @@ and for email and phone intelligence, so the call your login, signup and
 account views already make carries them. The examples below use two helpers:
 
 ```python
+import os
 from sentinel import SentinelError
 
 
@@ -406,7 +384,8 @@ def login():
 
     if not password_ok:
         abort(401)
-    if MODE == "enforce" and not month_used_up:
+    verify = os.getenv("MASKBREAK_QUOTA_VERIFY_ACTIONS", "").split(",")
+    if MODE == "enforce" and (not month_used_up or "login" in map(str.strip, verify)):
         if result is not None and result.decision == "block":
             abort(403)
         # Review, no answer, a degraded or a test answer: a second factor, not a refusal.
@@ -466,8 +445,8 @@ if result is not None:
 - Email and phone intelligence is on by default for accounts created from 23
   October 2026; an older account switches it on in Settings, and any account
   can switch it off there. Each address or number scored uses one of the
-  plan's daily email-and-phone checks: Free 3, Starter 20, Growth 50, Scale
-  150 a day.
+  plan's daily email-and-phone checks: Free 9, Starter 60, Growth 150, Scale
+  450 a day.
 - `"checked": False` comes with `why`: `not_enabled`, `quota` (the day's
   checks are used up), `invalid`, `test`, `busy`, `unavailable` or
   `not_available`; `invalid`, `busy` and `unavailable` use no daily check.
@@ -634,7 +613,7 @@ failure.
 
 ### `sentinel.lookup(ip)`
 
-Returns the raw response dict for any public IPv4/IPv6 address (wraps `GET /v1/lookup/{ip}`): `verdict` (`allow`/`review`/`block`), `risk_score` (0–100), `known`, `signals` (`{vpn, proxied, tor, dch, anon}` or `None`), `network` (`{asn, org, country, city}`), `latency_ms`. Has its own monthly allowance, 10× the plan's checks. `known: False` means our feeds hold no data — it is **not** a clean guarantee.
+Returns the raw response dict for any public IPv4/IPv6 address (wraps `GET /v1/lookup/{ip}`): `verdict` (`allow`/`review`/`block`), `risk_score` (0–100), `known`, `signals` (`{vpn, proxied, tor, dch, anon}` or `None`), `network` (`{asn, org, country, city}`), `latency_ms`. Has its own monthly allowance, 30× the plan's checks. `known: False` means our feeds hold no data — it is **not** a clean guarantee.
 
 Production bare-IP lookup checks cloud ranges and Tor exits, not live-visit
 VPN/proxy evidence. Legacy `vpn`/`proxied` keys in the shape do not imply those
@@ -718,7 +697,7 @@ your outage policy meanwhile.
 
 ## Rate limits
 
-Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). IP lookups (`lookup()`) have their own monthly allowance, 10× the plan's checks (100,000 on Free). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. The quick start's `maskbreak_check()` answers `"unchecked"` then, and lets the action through and logs it, in enforce mode too, so running out never takes your form offline.
+Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). IP lookups (`lookup()`) have their own monthly allowance, 30× the plan's checks (300,000 on Free). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. At this limit, the examples log the refusal. Set `MASKBREAK_QUOTA_VERIFY_ACTIONS=checkout,account_recovery` on your server to require verification for those actions in enforce mode. Other actions continue unchecked.
 
 ## What Maskbreak detects
 
@@ -727,9 +706,9 @@ SDK-backed visits can supply VPN/proxy, cloud-hosting and Tor signals, with VPN/
 ## Related
 
 - **Node.js SDK** — [`@sentinelsup/sdk`](https://github.com/sentinelsup/maskbreak-node) on npm
-- **API docs** — [maskbreak.com/api](https://maskbreak.com/api)
 - [Test your connection](https://maskbreak.com/#scanner)
 - [Look up an IP address with the API](https://maskbreak.com/api#lookup)
+- **API docs** — [maskbreak.com/api](https://maskbreak.com/api)
 
 ## License
 
