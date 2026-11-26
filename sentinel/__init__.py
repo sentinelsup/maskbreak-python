@@ -23,7 +23,7 @@ from urllib import error, parse, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.4.2"
+__version__ = "0.4.3"
 
 # The values ``event`` takes (login protection, since 23 October 2026). The API
 # reads the name case-insensitively and ignores any other value without a word,
