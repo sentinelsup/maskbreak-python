@@ -272,6 +272,9 @@ class LoginProtectionFieldTests(unittest.TestCase):
                                        "loginSucceeded": False, "sessionId": 7})
 
     def test_fixed_list_fields_are_read_like_the_api_reads_them(self):
+        for action in ("checkout", "account_recovery"):
+            self.client.evaluate("tok", event=action)
+            self.assertEqual(self.body(), {"token": "tok", "event": action})
         self.client.evaluate("tok", "evt", event=" Password_Change ", reason="FORGOT",
                              verification_type="Security_Key", verified_event="SignUp")
         self.assertEqual(self.body(), {"token": "tok", "fingerprintEventId": "evt", "event": "password_change",
@@ -280,7 +283,7 @@ class LoginProtectionFieldTests(unittest.TestCase):
 
     def test_values_the_api_would_ignore_or_misread_are_refused_before_sending(self):
         cases = [
-            (dict(event="signin"), r"event must be one of login, signup, password_change, verification, logout, account_change; the API ignores any other value"),
+            (dict(event="signin"), r"event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery; the API ignores any other value"),
             (dict(event=42), r"event must be one of"),
             (dict(event="login", reason="expired"), r"reason must be one of user, forgot, forced; the API reads any other value as user"),
             (dict(event="verification", verification_type="totp"), r"verification_type must be one of email, sms, phone_call, app, push, security_key, captcha"),
@@ -475,8 +478,8 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_the_package_and_the_module_agree_on_0_4_3(self):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.4.3")
-        self.assertEqual(sentinel_module.__version__, "0.4.3")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.4.4")
+        self.assertEqual(sentinel_module.__version__, "0.4.4")
 
 
 if __name__ == "__main__":
