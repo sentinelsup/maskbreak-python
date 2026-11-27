@@ -134,6 +134,10 @@ Since v0.2.5, `Sentinel()` without a key reads `MASKBREAK_API_KEY`; the older
 
 ## What's new
 
+### 0.4.4
+
+Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
+
 ### 0.4.2
 
 - A `token` that is only whitespace (a space, a tab, a line break, U+00A0,
@@ -416,7 +420,7 @@ The keyword-only arguments (since 0.4.0), each sent under the API's own name and
 |---|---|---|
 | `tz` | `tz` | The visitor's IANA time zone |
 | `phone` | `phone` | International format |
-| `event` | `event` | `login`, `signup`, `password_change`, `verification`, `logout` or `account_change`; needs `account_id`. With `password_change`, `verification`, `logout` or `account_change`, `token` may be left out |
+| `event` | `event` | `login`, `signup`, `password_change`, `verification`, `logout`, `account_change`, `checkout` or `account_recovery`; `account_id` is optional. With `password_change`, `verification`, `logout` or `account_change`, `token` may be left out |
 | `login_succeeded` | `loginSucceeded` | With `login`: `True` or `False` |
 | `succeeded` | `succeeded` | With `password_change` or `verification`: `True` or `False` (absent means pending) |
 

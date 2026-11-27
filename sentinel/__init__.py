@@ -23,13 +23,13 @@ from urllib import error, parse, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.4.3"
+__version__ = "0.4.4"
 
 # The values ``event`` takes (login protection, since 23 October 2026). The API
 # reads the name case-insensitively and ignores any other value without a word,
 # so a typo such as "signin" would run the check without login protection:
 # evaluate() refuses it instead (0.4.0).
-_EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change")
+_EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
 # Account events a server reports on its own, often with no page in front of it:
 # the API records them without the visit's network token. A login and a signup
 # are visits and still need the token.
@@ -156,10 +156,7 @@ class EvaluateResult:
     # The account network (since 0.3.1): present when account_id was sent with a
     # live key. Last, so positional construction keeps working.
     account: Optional[Dict[str, Any]] = None
-    # Since 0.4.0, after the older fields for the same reason. Login protection:
-    # account_takeover for event="login" ({checked, score, risk, signals} or
-    # {checked: False, why}), account_event for the other events ({event,
-    # recorded} or {event, recorded: False, why}).
+    # Historical provider responses. Keep their positions for existing consumers.
     account_takeover: Optional[Dict[str, Any]] = None
     account_event: Optional[Dict[str, Any]] = None
     # Email and phone intelligence: present when phone= was sent.
@@ -401,9 +398,7 @@ class Sentinel:
             phone: The visitor's phone number in international format. With email
                 and phone intelligence on, adds the ``phone`` object with a score.
                 Never stored or logged.
-            event: Login protection: "login" adds ``account_takeover`` with a
-                score; "signup", "password_change", "verification", "logout" and
-                "account_change" add ``account_event``. Read case-insensitively.
+            event: Action label recorded with the check. Read case-insensitively.
             login_succeeded: With event "login": whether the password (or other
                 credential) was right. Send failed attempts too.
             succeeded: With event "password_change" or "verification": whether it
