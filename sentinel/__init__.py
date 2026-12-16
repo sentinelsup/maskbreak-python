@@ -16,6 +16,7 @@ Usage:
 
 import json
 import os
+import re
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast
@@ -65,7 +66,7 @@ class MissingBrowserPartWarning(UserWarning):
 # the key or anything about the visitor.
 _MISSING_BROWSER_PART = (
     "Sentinel: a check was sent without fingerprint_event_id, so Maskbreak checks it without "
-    "the browser part (bots, fake browsers and emulators go unchecked): keep the script on "
+    "the browser part (device checks for automation, fake browsers and emulators are skipped): keep the script on "
     "the page with your form and forward its sentinel_fp field (or the fingerprintEventId "
     "from Sentinel.collect()) as fingerprint_event_id. Shown once per process; "
     "Sentinel(warn_missing_browser_part=False) turns it off."
@@ -177,6 +178,8 @@ class EvaluateResult:
     rule_matched: Optional[List[str]] = None
     exception_matched: Optional[List[str]] = None
     evaluated_in_ms: Optional[int] = None
+    # Matched agent and the evidence behind the match.
+    agent: Optional[Dict[str, Any]] = None
 
     @property
     def is_suspicious(self) -> bool:
@@ -198,6 +201,66 @@ class EvaluateResult:
         """
         return bool(self.test or self.sample or self.sandbox or self.raw.get("test")
                     or self.raw.get("sample") or self.raw.get("sandbox"))
+
+    @property
+    def antidetect_product(self) -> Optional[str]:
+        """Matched antidetect browser name (e.g. 'AdsPower', 'GoLogin', 'Dolphin Anty') when identified."""
+        val = self.device.get("antidetect_product") if isinstance(self.device, dict) else None
+        return str(val) if isinstance(val, str) and val else None
+
+    @property
+    def antidetect_confidence(self) -> Optional[str]:
+        """Confidence for antidetect_product ('confirmed' or 'likely') when present."""
+        val = self.device.get("antidetect_confidence") if isinstance(self.device, dict) else None
+        return str(val) if isinstance(val, str) and val else None
+
+    @property
+    def antidetect_label(self) -> Optional[str]:
+        """Human-readable antidetect summary (e.g. 'Antidetect browser \"AdsPower\" detected') when present."""
+        val = self.device.get("antidetect_label") if isinstance(self.device, dict) else None
+        return str(val) if isinstance(val, str) and val else None
+
+    @property
+    def automation_tool(self) -> Optional[str]:
+        """Matched automation framework (e.g. 'Playwright / Patchright', 'Nodriver') when identified."""
+        val = self.device.get("automation_tool") if isinstance(self.device, dict) else None
+        return str(val) if isinstance(val, str) and val else None
+
+    @property
+    def probe_signals(self) -> List[str]:
+        """List of triggered antidetect/stealth probe signal codes when present."""
+        val = self.device.get("probe_signals") if isinstance(self.device, dict) else None
+        return [str(s) for s in val if isinstance(s, str)] if isinstance(val, list) else []
+
+    @property
+    def bot_anti_detect_chrome(self) -> Optional[str]:
+        """Desktop Chromium extension availability, for context only."""
+        val = self.device.get("bot_anti_detect_chrome") if isinstance(self.device, dict) else None
+        return val if isinstance(val, str) and val in ("has_extension", "no_extension", "unavailable") else None
+
+    @property
+    def cross_browser(self) -> Optional[Dict[str, Any]]:
+        """Advisory browser comparison with a temporary reference when available."""
+        val = self.device.get("cross_browser") if isinstance(self.device, dict) else None
+        return val if isinstance(val, dict) else None
+
+    @property
+    def mask_id(self) -> Optional[str]:
+        """Advisory Mask ID scoped to one workspace, project and HTTPS origin."""
+        val = self.device.get("mask_id") if isinstance(self.device, dict) else None
+        return val if isinstance(val, str) and re.fullmatch(r"mid_[A-Za-z0-9_-]{22}", val) else None
+
+    @property
+    def mask_id_basis(self) -> Optional[Literal["graphics", "browser"]]:
+        """Graphics profiles can match across browsers. The fallback is browser-specific."""
+        val = self.device.get("mask_id_basis") if isinstance(self.device, dict) else None
+        return val if val in ("graphics", "browser") else None
+
+    @property
+    def mask_id_times_seen(self) -> Optional[int]:
+        """Distinct verified visits with this Mask ID in the past 90 days, including this visit."""
+        val = self.device.get("mask_id_times_seen") if isinstance(self.device, dict) else None
+        return val if type(val) is int and val > 0 else None
 
     @property
     def is_blocked(self) -> bool:
@@ -332,9 +395,13 @@ class Sentinel:
         except error.HTTPError as e:
             try:
                 err_body = json.loads(e.read().decode("utf-8"))
-            except Exception:
-                err_body = {}
-            msg = err_body.get("error") if isinstance(err_body, dict) else None
+                if not isinstance(err_body, dict):
+                    raise ValueError("Expected an object")
+            except (OSError, ValueError, TypeError, UnicodeError):
+                raise SentinelError(
+                    f"Sentinel: API returned {e.code} with an unreadable error response", status=e.code
+                ) from None
+            msg = err_body.get("error")
             raise SentinelError(
                 f"Sentinel: API returned {e.code}"
                 + (f" — {msg}" if msg else ""),
@@ -365,10 +432,15 @@ class Sentinel:
         succeeded: Optional[bool] = None,
         session_id: Optional[Union[str, int]] = None,
         user_agent: Optional[str] = None,
+        agent_request: Optional[Dict[str, str]] = None,
+        record_agent: Optional[bool] = None,
         ip: Optional[str] = None,
         reason: Optional[str] = None,
         verification_type: Optional[str] = None,
         verified_event: Optional[str] = None,
+        browser_probe: Optional[str] = None,
+        project_id: Optional[int] = None,
+        site_id: Optional[str] = None,
     ) -> EvaluateResult:
         """Evaluate a visitor session for fraud signals.
 
@@ -405,8 +477,10 @@ class Sentinel:
                 succeeded (absent means pending).
             session_id: With an event: your own session ID (a string or an int, at
                 most 256 characters). Only a keyed hash of it leaves Maskbreak.
-            user_agent: With an event: the visitor's User-Agent header as your
-                server received it.
+            user_agent: The visitor's User-Agent header as your server received it.
+            agent_request: Original host, signatureAgent, signatureInput and
+                signature, optionally method and path, all strings.
+            record_agent: Count and record an otherwise silent tokenless agent match.
             ip: With an event: the visitor's address as your server saw it, used
                 only when the network token gave none.
             reason: With event "password_change": "user", "forgot" or "forced".
@@ -456,21 +530,41 @@ class Sentinel:
             payload["token"] = token
         if fingerprint_event_id:
             payload["fingerprintEventId"] = fingerprint_event_id
-        if account_id:
+        if _given(account_id):
             payload["accountId"] = account_id
         if email:
             payload["email"] = email
         for keyword, name, text in (("tz", "tz", tz), ("phone", "phone", phone),
-                                    ("user_agent", "userAgent", user_agent), ("ip", "ip", ip)):
+                                    ("user_agent", "userAgent", user_agent), ("ip", "ip", ip),
+                                    ("browser_probe", "browserProbe", browser_probe),
+                                    ("site_id", "siteId", site_id)):
             if not _given(text):
                 continue
             if not isinstance(text, str):
                 raise SentinelError(f"Sentinel.evaluate: {keyword} must be a string.")
             payload[name] = text
+        if _given(agent_request):
+            if not isinstance(agent_request, dict):
+                raise SentinelError("Sentinel.evaluate: agent_request must be a dictionary.")
+            # Copy only Web Bot Auth components, never cookies or authorization headers.
+            request_fields = {}
+            for name in ("host", "signatureAgent", "signatureInput", "signature", "method", "path"):
+                component = agent_request.get(name)
+                if name in ("method", "path") and not _given(component):
+                    continue
+                if not isinstance(component, str) or not component.strip() or "\r" in component or "\n" in component:
+                    raise SentinelError(f"Sentinel.evaluate: agent_request.{name} must be a non-empty, single-line string.")
+                request_fields[name] = component
+            payload["agentRequest"] = request_fields
+        if _given(project_id):
+            if not isinstance(project_id, int) or isinstance(project_id, bool) or project_id < 1:
+                raise SentinelError("Sentinel.evaluate: project_id must be a positive integer.")
+            payload["projectId"] = project_id
         if "event" in picked:
             payload["event"] = picked["event"]
         for keyword, name, flag in (("login_succeeded", "loginSucceeded", login_succeeded),
-                                    ("succeeded", "succeeded", succeeded)):
+                                    ("succeeded", "succeeded", succeeded),
+                                    ("record_agent", "recordAgent", record_agent)):
             if not _given(flag):
                 continue
             if not isinstance(flag, bool):
@@ -507,6 +601,7 @@ class Sentinel:
             country=data.get("country"),
             network=data.get("network") or {},
             device=data.get("device") or {},
+            agent=data.get("agent"),
             reasons=data.get("reasons") or [],
             email=data.get("email"),
             decision_source=data.get("decision_source"),

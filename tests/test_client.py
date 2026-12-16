@@ -103,6 +103,14 @@ class ClientTests(unittest.TestCase):
                 with self.assertRaisesRegex(SentinelError, "evaluation decision"):
                     self.client.evaluate("fixture")
 
+    def test_non_json_refusals_are_explicit(self):
+        for body in (b"<html>private upstream response</html>", b"null", b"[]"):
+            self.server.reply = (503, body, {})
+            with self.assertRaisesRegex(SentinelError, "unreadable error response") as caught:
+                self.client.evaluate("fixture")
+            self.assertEqual(caught.exception.status, 503)
+            self.assertNotIn("private", str(caught.exception))
+
     def test_api_errors_preserve_status_and_object_body(self):
         self.server.reply = (429, b'{"error":"Try later"}', {})
         with self.assertRaises(SentinelError) as caught:
@@ -271,6 +279,41 @@ class LoginProtectionFieldTests(unittest.TestCase):
         self.assertEqual(self.body(), {"token": "tok", "fingerprintEventId": "evt", "event": "login",
                                        "loginSucceeded": False, "sessionId": 7})
 
+    def test_mask_id_comes_from_the_response_to_loader_evidence(self):
+        for basis in ("graphics", "browser"):
+            device = {"mask_id": "mid_0123456789abcdefghij-_", "mask_id_basis": basis,
+                      "mask_id_times_seen": 2, "times_seen": 1}
+            self.server.reply = (200, json.dumps({"decision": "allow", "device": device}).encode(), {})
+            result = self.client.evaluate("tok", "evt", browser_probe="sealed", site_id="site")
+            self.assertEqual(self.body(), {"token": "tok", "fingerprintEventId": "evt",
+                                           "browserProbe": "sealed", "siteId": "site"})
+            self.assertEqual(result.mask_id, device["mask_id"])
+            self.assertEqual(result.mask_id_basis, basis)
+            self.assertEqual(result.mask_id_times_seen, 2)
+        for device in ({}, {"mask_id": "mid_short", "mask_id_basis": "unknown"},
+                       {"mask_id": 1, "mask_id_basis": []}):
+            result = EvaluateResult(device=device)
+            self.assertIsNone(result.mask_id)
+            self.assertIsNone(result.mask_id_basis)
+            self.assertIsNone(result.mask_id_times_seen)
+        for invalid in (0, -1, 1.5, True, "2"):
+            self.assertIsNone(EvaluateResult(device={"mask_id_times_seen": invalid}).mask_id_times_seen)
+
+    def test_agent_request_only_forwards_web_bot_auth_components(self):
+        request = {"host": "shop.example", "signatureAgent": '"https://agent.example"',
+                   "signatureInput": 'sig=("@authority")', "signature": "sig=:YWJjZA==:",
+                   "method": "GET", "path": "/products"}
+        agent = {"id": "gptbot", "name": "GPTBot", "provider": "OpenAI", "type": "ai_crawler",
+                 "detection_method": "self_declared", "detection_signals": ["user_agent"]}
+        self.server.reply = (200, json.dumps({"decision": "allow", "agent": agent}).encode(), {})
+        result = self.client.evaluate("tok", user_agent="GPTBot/1.0", record_agent=True,
+                                      agent_request=dict(request, authorization="omit", cookie="omit"))
+        self.assertEqual(self.body(), {"token": "tok", "userAgent": "GPTBot/1.0",
+                                       "agentRequest": request, "recordAgent": True})
+        self.assertEqual(result.agent, agent)
+        with self.assertRaisesRegex(SentinelError, "token"):
+            self.client.evaluate(" ", agent_request=request, record_agent=True)
+
     def test_fixed_list_fields_are_read_like_the_api_reads_them(self):
         for action in ("checkout", "account_recovery"):
             self.client.evaluate("tok", event=action)
@@ -293,6 +336,10 @@ class LoginProtectionFieldTests(unittest.TestCase):
             (dict(tz=3), r"tz must be a string"),
             (dict(phone=4420794609), r"phone must be a string"),
             (dict(event="login", user_agent=["Mozilla"]), r"user_agent must be a string"),
+            (dict(record_agent=1), r"record_agent must be True or False"),
+            (dict(agent_request=[]), r"agent_request must be a dictionary"),
+            (dict(agent_request={"host": "shop.example"}), r"agent_request.signatureAgent"),
+            (dict(agent_request={"host": "a\nb"}), r"agent_request.host"),
             (dict(event="login", ip=("81.20.33.4",)), r"ip must be a string"),
             (dict(event="login", session_id="x" * 257), r"session_id must be a string or an int of at most 256 characters"),
             (dict(event="login", session_id=True), r"session_id must be"),

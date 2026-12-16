@@ -19,13 +19,13 @@ network token and the browser check. The Maskbreak dashboard's setup uses the
 same names.
 
 **1. Add the script to the page with your form**, and `class="monocle-enriched"`
-to the `<form>` element itself (never to an input):
+to the `<form>` element itself. Obtain any required consent before running the script.
 
 ```html
 <script async src="https://maskbreak.com/assets/sentinel.js"></script>
 
 <form class="monocle-enriched" method="post" action="/signup">
-  <!-- your fields; the script adds monocle, sentinel_fp and sentinel_tz -->
+  <!-- your fields; the script adds monocle, sentinel_fp, sentinel_probe and sentinel_tz -->
 </form>
 ```
 
@@ -42,6 +42,7 @@ browser part sends it:
 |---|---|---|
 | `monocle` (network token) | `token` | `token` |
 | `sentinel_fp` (browser check) | `fingerprintEventId` | `fingerprintEventId` (`fingerprint_event_id=` in `evaluate()`) |
+| `sentinel_probe` (browser evidence for Mask ID) | `browserProbe` | `browserProbe` (`browser_probe=` in `evaluate()`) |
 | `sentinel_tz` (time zone) | `tz` | `tz` (optional; `tz=` in `evaluate()` since 0.4.0) |
 
 Start in watch mode: every submission is checked and logged, a submission with
@@ -85,17 +86,18 @@ def maskbreak_check(data, action):
     # Form fields -> API names. Sentinel.collect() already uses the API names.
     token = data.get("token") or data.get("monocle")
     event_id = data.get("fingerprintEventId") or data.get("sentinel_fp")
+    probe = data.get("browserProbe") or data.get("sentinel_probe")
     tz = data.get("tz") or data.get("sentinel_tz")
     try:
         if token:
-            result = sentinel.evaluate(token=token, fingerprint_event_id=event_id, tz=tz)
+            result = sentinel.evaluate(token=token, fingerprint_event_id=event_id, browser_probe=probe, tz=tz)
             if result.is_fixture:  # a test or sample answer: anyone can send a test token
                 return None, "test answer, not a real visitor"
             if result.degraded:  # the network check could not run for it: no verdict either
                 return None, "degraded answer, no network check"
             return result.decision, result.reasons
         if MODE != "enforce":
-            raw = report_without_token({"fingerprintEventId": event_id, "tz": tz})
+            raw = report_without_token({"fingerprintEventId": event_id, "browserProbe": probe, "tz": tz})
             return raw.get("decision"), raw.get("reasons")
         return None, "no network token"
     except Exception as e:  # SentinelError, or the plain HTTP call failing
@@ -203,7 +205,11 @@ class EvaluateResult:
     ip: str | None
     country: str | None         # ISO-2
     network: dict               # {vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service}
-    device: dict                # antidetect / automation / emulator signals
+    device: dict                # antidetect (incl. antidetect_product/antidetect_label) / automation / emulator signals
+    # Convenience properties on EvaluateResult:
+    # result.antidetect_product     -> 'AdsPower' | 'GoLogin' | ... | None
+    # result.antidetect_confidence  -> 'confirmed' | 'likely' | None
+    # result.antidetect_label       -> 'Antidetect browser "AdsPower" detected' | None
     reasons: list[str]          # machine-readable codes
     email: dict | None          # {disposable: bool, ...} — present when you passed email=;
                                 # with email and phone intelligence on, also checked/score/risk/signals
@@ -253,11 +259,12 @@ layers — network (VPN/proxy/datacenter) and device (antidetect/bot/tampering):
   <!-- The SDK fills in:
        <input type="hidden" name="monocle"     value="eyJ...">  (network)
        <input type="hidden" name="sentinel_fp" value="a1b2..."> (device)
+       <input type="hidden" name="sentinel_probe" value="..."> (browser evidence)
        <input type="hidden" name="sentinel_tz" value="Europe/Tallinn"> -->
 </form>
 ```
 
-An ordinary form post carries the three fields to your server, and the quick
+An ordinary form post carries the fields to your server, and the quick
 start maps them to the API's names. A form your JavaScript submits (fetch,
 React, Next.js, Vue) sends `Sentinel.collect()`'s result with its own data
 instead; the quick start's handler reads that JSON too. `collect()` waits at
@@ -270,7 +277,7 @@ const evidence = window.Sentinel ? await window.Sentinel.collect() : {};
 await fetch('/signup', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  // evidence = { token, fingerprintEventId, tz }, already the API's names
+  // evidence = { token, fingerprintEventId, browserProbe, tz }, already the API's names
   body: JSON.stringify({ email: form.email.value, ...evidence })
 });
 ```
@@ -331,6 +338,7 @@ def evidence(data):
     return {
         "token": data.get("token") or data.get("monocle"),
         "fingerprint_event_id": data.get("fingerprintEventId") or data.get("sentinel_fp"),
+        "browser_probe": data.get("browserProbe") or data.get("sentinel_probe"),
         "tz": data.get("tz") or data.get("sentinel_tz"),
     }
 ```
@@ -345,7 +353,7 @@ def login():
     result, month_used_up = None, False
     try:
         result = sentinel.evaluate(
-            **evidence(data),                                    # the browser's token, event id and tz
+            **evidence(data),                                    # the browser's token, event ID, probe and time zone
             event="login",
             account_id=str(user.id) if user else None,           # your own id for the account
             login_succeeded=password_ok,                         # send failed attempts too
@@ -434,6 +442,36 @@ are fields of the result since 0.4.0 and stay in `raw`; missing device evidence
 must not be treated as a clean device result. Account linking
 (`linked_accounts`) is customer-scoped; device `first_seen`/`times_seen` history
 is not customer-scoped.
+
+### Mask ID
+
+The standard loader includes Mask ID on every eligible live check.
+Forward `token`, `fingerprintEventId` and the unchanged `browserProbe` from
+`Sentinel.collect()` as `token`, `fingerprint_event_id` and `browser_probe`
+to `evaluate()`. Read `result.mask_id` and
+`result.mask_id_basis`. Both return `None` if device evidence is unavailable.
+A `graphics` profile can match across browsers.
+The `browser` fallback is browser-specific. Compare IDs only within one
+workspace, project and HTTPS origin. Similar devices can match, so never
+use Mask ID to authorize a visitor.
+
+`result.mask_id_times_seen` counts verified visits with this Mask ID in
+the past 90 days, including this visit. Each event counts once, even on
+retries. The property returns `None` when the count is unavailable.
+
+### Agent identification
+
+Pass the visitor's original `user_agent` to `evaluate()`. For Web Bot Auth,
+add an `agent_request` dictionary with the original `host`, `signatureAgent`,
+`signatureInput` and `signature` strings. Include `method` and `path` when
+signed. Never send the entire header collection, cookies or authorization
+credentials.
+
+A match returns `result.agent`. A self-declared User-Agent can be copied.
+For crawlers without a browser token, use [POST /v1/evaluate](https://maskbreak.com/api#evaluate)
+directly. Set `recordAgent` to `true` in JSON (`record_agent=True` in the SDK)
+to count and record an otherwise silent tokenless match. The SDK's token
+requirements still apply.
 
 ### `sentinel.setup_status()`
 
