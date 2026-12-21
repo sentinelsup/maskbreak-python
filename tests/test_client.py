@@ -75,15 +75,8 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(result.account, {"seen_before": True, "device_accounts_24h": 3})
         self.assertEqual(result.reasons, ["device_many_accounts"])
 
-    def test_lookup_trims_and_encodes_ipv6_without_body(self):
-        self.server.reply = (200, b'{"verdict":"allow","known":false}', {})
-        self.assertFalse(self.client.lookup(" 2001:db8::1 ")["known"])
-        method, path, _, body = self.server.calls[0]
-        self.assertEqual((method, path, body), ("GET", "/v1/lookup/2001%3Adb8%3A%3A1", b""))
-
-    def test_blank_lookup_and_missing_token_do_not_send(self):
-        with self.assertRaises(SentinelError):
-            self.client.lookup("  ")
+    def test_retired_method_absent_and_missing_token_does_not_send(self):
+        self.assertFalse(hasattr(self.client, "lookup"))
         with self.assertRaises(SentinelError):
             self.client.evaluate("")
         self.assertEqual(self.server.calls, [])
@@ -122,7 +115,7 @@ class ClientTests(unittest.TestCase):
         target = "http://localhost:%d/redirect-target" % self.server.server_port
         self.server.reply = (302, b'{}', {"Location": target})
         with self.assertRaises(SentinelError) as caught:
-            self.client.lookup("203.0.113.1")
+            self.client.setup_status()
         self.assertEqual(caught.exception.status, 302)
         self.assertEqual(len(self.server.calls), 1, "redirect target must not receive the API key")
 
@@ -207,7 +200,7 @@ class FixtureAndKeyTests(unittest.TestCase):
         boom = ValueError("Invalid header value b'Bearer sk_live_secret_value_123'")
         with patch("sentinel.request.OpenerDirector.open", side_effect=boom):
             with self.assertRaises(SentinelError) as caught:
-                client.lookup("8.8.8.8")
+                client.setup_status()
         self.assertNotIn("sk_live_secret_value_123", str(caught.exception))
         self.assertIn("[api key]", str(caught.exception))
 
@@ -228,15 +221,20 @@ class DjangoGuardTests(unittest.TestCase):
                 middleware.sentinel = Mock()
                 middleware.sentinel.evaluate.return_value = EvaluateResult(
                     decision=decision, test=flag == "test", raw={flag: True} if flag else {})
-                request = SimpleNamespace(path="/api/transfer", META={
-                    "HTTP_X_SENTINEL_TOKEN": "fixture", "HTTP_X_SENTINEL_FINGERPRINT_EVENT_ID": "device-event"})
-                self.assertEqual(middleware(request).status_code, status)
-                self.assertEqual(view.call_count, 1 if status == 200 else 0)
-                middleware.sentinel.evaluate.assert_called_once_with(token="fixture", fingerprint_event_id="device-event")
+                for route, event in [("/api/checkout", "checkout"), ("/api/transfer", None), ("/api/withdraw", None)]:
+                    with self.subTest(path=route):
+                        view.reset_mock()
+                        middleware.sentinel.evaluate.reset_mock()
+                        request = SimpleNamespace(path=route, META={
+                            "HTTP_X_SENTINEL_TOKEN": "fixture", "HTTP_X_SENTINEL_FINGERPRINT_EVENT_ID": "device-event"})
+                        self.assertEqual(middleware(request).status_code, status)
+                        self.assertEqual(view.call_count, 1 if status == 200 else 0)
+                        middleware.sentinel.evaluate.assert_called_once_with(
+                            token="fixture", event=event, fingerprint_event_id="device-event")
 
 
-class LoginProtectionFieldTests(unittest.TestCase):
-    """0.4.0: tz, phone and the login-protection fields, sent under the API's names."""
+class EvaluateFieldTests(unittest.TestCase):
+    """0.4.0: time zone and sign-in outcomes sent under the API's names."""
 
     @classmethod
     def setUpClass(cls):
@@ -261,13 +259,13 @@ class LoginProtectionFieldTests(unittest.TestCase):
 
     def test_each_new_field_is_sent_under_its_api_name_only_when_given(self):
         self.client.evaluate("tok", "evt", "u_42", "a@example.com", tz="Europe/Tallinn",
-                             phone="+44 20 7946 0958", event="login", login_succeeded=True,
+                             event="login", login_succeeded=True,
                              succeeded=False, session_id="sess_1", user_agent="Mozilla/5.0 (X11)",
                              ip="81.20.33.4", reason="forgot", verification_type="sms",
                              verified_event="login")
         self.assertEqual(self.body(), {
             "token": "tok", "fingerprintEventId": "evt", "accountId": "u_42", "email": "a@example.com",
-            "tz": "Europe/Tallinn", "phone": "+44 20 7946 0958", "event": "login", "loginSucceeded": True,
+            "tz": "Europe/Tallinn", "event": "login", "loginSucceeded": True,
             "succeeded": False, "sessionId": "sess_1", "userAgent": "Mozilla/5.0 (X11)", "ip": "81.20.33.4",
             "reason": "forgot", "verificationType": "sms", "verifiedEvent": "login"})
         # Nothing given: None and "" stay out.
@@ -326,9 +324,9 @@ class LoginProtectionFieldTests(unittest.TestCase):
 
     def test_values_the_api_would_ignore_or_misread_are_refused_before_sending(self):
         cases = [
-            (dict(event="signin"), r"event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery; the API ignores any other value"),
+            (dict(event="signin"), r"event must be one of login, signup, password_change, verification, logout, account_change, checkout, account_recovery\.$"),
             (dict(event=42), r"event must be one of"),
-            (dict(event="login", reason="expired"), r"reason must be one of user, forgot, forced; the API reads any other value as user"),
+            (dict(event="login", reason="expired"), r"reason must be one of user, forgot, forced\.$"),
             (dict(event="verification", verification_type="totp"), r"verification_type must be one of email, sms, phone_call, app, push, security_key, captcha"),
             (dict(event="verification", verified_event="checkout"), r"verified_event must be one of login, signup, password_change, account_change"),
             (dict(event="login", login_succeeded="true"), r"login_succeeded must be True or False"),
@@ -395,7 +393,22 @@ class LoginProtectionFieldTests(unittest.TestCase):
                 self.client.evaluate(token, "evt")
                 self.assertEqual(self.body()["token"], token)
 
-    def test_the_new_answer_fields_land_on_the_result(self):
+    def test_legacy_phone_is_omitted_but_email_and_phone_call_verification_work(self):
+        self.client.evaluate(event="verification", verification_type="phone_call",
+                             email="a@example.com", phone="+44 20 7946 0958")
+        self.assertEqual(self.body(), {"event": "verification", "verificationType": "phone_call",
+                                       "email": "a@example.com"})
+
+    def test_current_login_reports_disposable_domain_without_provider_scores(self):
+        email = {"disposable": True, "checked": False, "why": "not_available"}
+        answer = {"decision": "review", "reasons": ["disposable_email"], "email": email}
+        self.server.reply = (200, json.dumps(answer).encode(), {})
+        result = self.client.evaluate("tok", "evt", event="login", login_succeeded=False,
+                                      account_id="u", email="a@example.com")
+        self.assertEqual(result.email, email)
+        self.assertEqual((result.account_takeover, result.account_event, result.phone), (None, None, None))
+
+    def test_historical_answer_fields_land_on_the_result(self):
         answer = {"decision": "review", "reasons": ["account_takeover_risk", "phone_high_risk"], "degraded": True,
                   "account_takeover": {"checked": True, "score": 91, "risk": "high", "signals": ["new_location"]},
                   "email": {"disposable": False, "checked": False, "why": "quota"},
@@ -426,10 +439,11 @@ class LoginProtectionFieldTests(unittest.TestCase):
         self.assertTrue(EvaluateResult(decision="allow", sample=True).is_blocked)
 
     def test_setup_status_gets_v1_setup_with_the_key_and_returns_the_answer_as_is(self):
-        answer = {"status": "missing_device", "complete": False, "message": "A check arrived, but the browser part is missing.",
+        answer = {"status": "missing_device", "complete": True, "message": "A check arrived, but the browser part is missing.",
                   "next_step": "Send sentinel_fp as fingerprintEventId.", "last_check_at": "2026-10-27T10:00:00.000Z",
-                  "complete_checks": 0, "last_complete_at": None, "website": {"confirmed": False, "origin": None},
-                  "script_seen": {"origin": "https://shop.example", "at": "2026-10-27T09:59:00.000Z"},
+                  "complete_checks": 1, "last_complete_at": "2026-10-27T09:51:00.000Z",
+                  "website": {"confirmed": True, "origin": "https://shop.example"},
+                  "script_seen": {"origin": "https://shop.example", "at": "2026-10-27T09:59:00.000Z", "verified": False},
                   "site_id": "site_0123456789abcdef", "key_type": "live", "docs": "https://maskbreak.com/integrate.md",
                   "future_field": 1}
         self.server.reply = (200, json.dumps(answer).encode(), {})
@@ -525,8 +539,8 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
 class VersionTests(unittest.TestCase):
     def test_the_package_and_the_module_agree_on_0_4_3(self):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.4.4")
-        self.assertEqual(sentinel_module.__version__, "0.4.4")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.5.0")
+        self.assertEqual(sentinel_module.__version__, "0.5.0")
 
 
 if __name__ == "__main__":

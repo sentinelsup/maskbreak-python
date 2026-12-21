@@ -35,8 +35,11 @@ class SentinelMiddleware:
             return JsonResponse({"error": "missing X-Sentinel-Token"}, status=400)
 
         try:
-            result = self.sentinel.evaluate(token=token,
-                fingerprint_event_id=request.META.get("HTTP_X_SENTINEL_FINGERPRINT_EVENT_ID"))
+            result = self.sentinel.evaluate(
+                token=token,
+                event="checkout" if request.path.startswith("/api/checkout") else None,
+                fingerprint_event_id=request.META.get("HTTP_X_SENTINEL_FINGERPRINT_EVENT_ID"),
+            )
         except SentinelError as e:
             log.warning("Sentinel error: %s", e)
             # Unknown state must not authorize checkout, withdrawal or transfer.
