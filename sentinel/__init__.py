@@ -20,35 +20,26 @@ import re
 import warnings
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast
-from urllib import error, parse, request
+from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.4.4"
+__version__ = "0.5.0"
 
-# The values ``event`` takes (login protection, since 23 October 2026). The API
-# reads the name case-insensitively and ignores any other value without a word,
-# so a typo such as "signin" would run the check without login protection:
-# evaluate() refuses it instead (0.4.0).
+# Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
 # Account events a server reports on its own, often with no page in front of it:
 # the API records them without the visit's network token. A login and a signup
 # are visits and still need the token.
 _TOKENLESS_EVENTS = ("password_change", "verification", "logout", "account_change")
-# Keyword, JSON name, the allowed values, and what the API does with any other
-# value (the reason evaluate() refuses it).
+# Keyword, JSON name and allowed values.
 _CHOICES = (
-    ("event", "event", _EVENTS,
-     "the API ignores any other value, and the check would run without login protection"),
-    ("reason", "reason", ("user", "forgot", "forced"), "the API reads any other value as user"),
+    ("event", "event", _EVENTS),
+    ("reason", "reason", ("user", "forgot", "forced")),
     ("verification_type", "verificationType",
-     ("email", "sms", "phone_call", "app", "push", "security_key", "captcha"),
-     "the API ignores any other value"),
-    ("verified_event", "verifiedEvent", ("login", "signup", "password_change", "account_change"),
-     "the API ignores any other value"),
+     ("email", "sms", "phone_call", "app", "push", "security_key", "captcha")),
+    ("verified_event", "verifiedEvent", ("login", "signup", "password_change", "account_change")),
 )
-# The API drops a longer session ID without a word (the device then stands in
-# for the session).
 _MAX_SESSION_ID = 256
 
 
@@ -146,6 +137,7 @@ class EvaluateResult:
     network: Dict[str, Any] = field(default_factory=dict)
     device: Dict[str, Any] = field(default_factory=dict)
     reasons: list = field(default_factory=list)
+    # Check email["disposable"] for a burner domain. Scores appear only in historical responses.
     email: Optional[Dict[str, Any]] = None
     decision_source: Optional[str] = None
     engine_decision: Optional[str] = None
@@ -160,7 +152,6 @@ class EvaluateResult:
     # Historical provider responses. Keep their positions for existing consumers.
     account_takeover: Optional[Dict[str, Any]] = None
     account_event: Optional[Dict[str, Any]] = None
-    # Email and phone intelligence: present when phone= was sent.
     phone: Optional[Dict[str, Any]] = None
     # Present when a recognised tz= was sent and the address's country is known.
     timezone: Optional[Dict[str, Any]] = None
@@ -233,12 +224,6 @@ class EvaluateResult:
         return [str(s) for s in val if isinstance(s, str)] if isinstance(val, list) else []
 
     @property
-    def bot_anti_detect_chrome(self) -> Optional[str]:
-        """Desktop Chromium extension availability, for context only."""
-        val = self.device.get("bot_anti_detect_chrome") if isinstance(self.device, dict) else None
-        return val if isinstance(val, str) and val in ("has_extension", "no_extension", "unavailable") else None
-
-    @property
     def cross_browser(self) -> Optional[Dict[str, Any]]:
         """Advisory browser comparison with a temporary reference when available."""
         val = self.device.get("cross_browser") if isinstance(self.device, dict) else None
@@ -278,11 +263,15 @@ class SetupWebsite(TypedDict):
     origin: Optional[str]
 
 
-class SetupScriptSeen(TypedDict):
-    """Where and when the page script last reported in."""
-
+class _PageReport(TypedDict):
     origin: str
     at: str
+
+
+class SetupScriptSeen(_PageReport, total=False):
+    """An unverified page report for an independently confirmed website."""
+
+    verified: Literal[False]
 
 
 class SetupStatus(TypedDict):
@@ -459,35 +448,29 @@ class Sentinel:
             account_id: Optional account/user id, from your server-side session
                 (never a form field) — enables multi-accounting detection
                 (device.linked_accounts / device.multi_account) and, with a live
-                key, the ``account`` object (account network). Login protection
-                needs it with ``event``.
-            email: Optional signup email. Adds ``email.disposable`` to the raw
-                response (burner domains escalate allow to review); with email
-                and phone intelligence on, also checked, score, risk and
-                signals. Never stored or logged.
+                key, the ``account`` object (account network).
+            email: Optional signup email for the disposable-domain check
+                (``email.disposable``).
             tz: The visitor's IANA time zone (``tz`` from Sentinel.collect(), or
                 the form's sentinel_tz field). Adds ``timezone`` when recognised.
-            phone: The visitor's phone number in international format. With email
-                and phone intelligence on, adds the ``phone`` object with a score.
-                Never stored or logged.
+            phone: Deprecated. Accepted for compatibility and never sent.
             event: Action label recorded with the check. Read case-insensitively.
             login_succeeded: With event "login": whether the password (or other
                 credential) was right. Send failed attempts too.
-            succeeded: With event "password_change" or "verification": whether it
-                succeeded (absent means pending).
-            session_id: With an event: your own session ID (a string or an int, at
-                most 256 characters). Only a keyed hash of it leaves Maskbreak.
+            succeeded: Outcome of a login, password change or verification.
+                Takes precedence over login_succeeded.
+            session_id: Optional session identifier forwarded for compatibility
+                (a string or an int, at most 256 characters).
             user_agent: The visitor's User-Agent header as your server received it.
             agent_request: Original host, signatureAgent, signatureInput and
                 signature, optionally method and path, all strings.
             record_agent: Count and record an otherwise silent tokenless agent match.
-            ip: With an event: the visitor's address as your server saw it, used
-                only when the network token gave none.
-            reason: With event "password_change": "user", "forgot" or "forced".
-            verification_type: With event "verification": "email", "sms",
-                "phone_call", "app", "push", "security_key" or "captcha".
-            verified_event: With event "verification": "login", "signup",
-                "password_change" or "account_change".
+            ip: Visitor IP forwarded for compatibility. Does not determine the network verdict.
+            reason: Password-change reason forwarded for compatibility ("user", "forgot" or "forced").
+            verification_type: Verification method forwarded for compatibility
+                ("email", "sms", "phone_call", "app", "push", "security_key" or "captcha").
+            verified_event: Verified action forwarded for compatibility
+                ("login", "signup", "password_change" or "account_change").
 
         Returns:
             EvaluateResult with decision, risk_score, network, device, and reasons.
@@ -502,14 +485,14 @@ class Sentinel:
         choices = {"event": event, "reason": reason, "verification_type": verification_type,
                    "verified_event": verified_event}
         picked: Dict[str, str] = {}
-        for keyword, name, allowed, otherwise in _CHOICES:
+        for keyword, name, allowed in _CHOICES:
             value = choices[keyword]
             if not _given(value):
                 continue
             norm = value.strip().lower() if isinstance(value, str) else None
             if norm is None or norm not in allowed:
                 raise SentinelError(
-                    f"Sentinel.evaluate: {keyword} must be one of {', '.join(allowed)}; {otherwise}."
+                    f"Sentinel.evaluate: {keyword} must be one of {', '.join(allowed)}."
                 )
             picked[name] = norm
 
@@ -534,7 +517,10 @@ class Sentinel:
             payload["accountId"] = account_id
         if email:
             payload["email"] = email
-        for keyword, name, text in (("tz", "tz", tz), ("phone", "phone", phone),
+        # Retain legacy validation without sending phone numbers.
+        if _given(phone) and not isinstance(phone, str):
+            raise SentinelError("Sentinel.evaluate: phone must be a string.")
+        for keyword, name, text in (("tz", "tz", tz),
                                     ("user_agent", "userAgent", user_agent), ("ip", "ip", ip),
                                     ("browser_probe", "browserProbe", browser_probe),
                                     ("site_id", "siteId", site_id)):
@@ -623,34 +609,6 @@ class Sentinel:
             exception_matched=data.get("exception_matched"),
             evaluated_in_ms=data.get("evaluated_in_ms"),
         )
-
-    def lookup(self, ip: str) -> Dict[str, Any]:
-        """Look up an arbitrary public IP address — no browser token needed.
-
-        Wraps ``GET /v1/lookup/{ip}``. Useful for batch scoring, log
-        enrichment, and server-side screening. Has its own monthly
-        allowance, 30x the plan's checks (no plan has an hourly limit since
-        2026-10-29).
-
-        Args:
-            ip: Public IPv4 or IPv6 address, e.g. ``"185.220.101.34"``.
-
-        Returns:
-            The raw response dict: ``verdict`` ('allow' | 'review' | 'block'),
-            ``risk_score`` (0-100), ``known``, ``signals``
-            ({vpn, proxied, tor, dch, anon} or None), ``network``
-            ({asn, org, country, city}), ``latency_ms``. Note ``known: False``
-            means our feeds hold no data for the IP — it is NOT a clean
-            guarantee.
-
-        Raises:
-            SentinelError: on network failure, timeout, or non-2xx response.
-        """
-        if not isinstance(ip, str) or not ip.strip():
-            raise SentinelError(
-                "Sentinel.lookup: ip (public IPv4 or IPv6 address) is required"
-            )
-        return self._request(f"/v1/lookup/{parse.quote(ip.strip(), safe='')}")
 
     def setup_status(self) -> SetupStatus:
         """Whether your integration's checks arrive complete, and what to fix next.

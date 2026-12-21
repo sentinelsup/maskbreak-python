@@ -1,8 +1,8 @@
 # Maskbreak Python SDK
 
-Evaluate a browser visit from a Python service or look up a public IP. The client runs on the standard library and ships with type annotations.
+Evaluate a browser visit from a Python service. The client runs on the standard library and ships with type annotations.
 
-**Python 3.8+ · Standard library** · [PyPI package](https://pypi.org/project/sentinelsup/) · [API reference](https://maskbreak.com/api)
+**Python 3.8+ · Standard library** · [PyPI package](https://pypi.org/project/sentinelsup/) · [API reference](https://docs.maskbreak.com/api)
 
 ## Install
 
@@ -10,7 +10,7 @@ Evaluate a browser visit from a Python service or look up a public IP. The clien
 pip install sentinelsup
 ```
 
-[First visitor check](#quick-start) · [Flask signup guard](examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.5.0/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -18,11 +18,19 @@ Three steps give you the first complete check, one that carries both the
 network token and the browser check. The Maskbreak dashboard's setup uses the
 same names.
 
-**1. Add the script to the page with your form**, and `class="monocle-enriched"`
-to the `<form>` element itself. Obtain any required consent before running the script.
+**1. Add the script to the page with your form.** For a new website, open
+[Settings → Projects & sites](https://maskbreak.com/settings?open=projects#api-keys)
+and create a project with the exact hostname of the HTTPS page, such as
+`signup.yourdomain.com`. Replace `YOUR_SITE_ID` below with the public
+`data-site` value from the project's script tag. An already confirmed site
+can keep its current tag.
+
+Use an API key from the same workspace on your server only. If you use a
+project key, it must belong to that project. Add `class="monocle-enriched"`
+to the `<form>` itself. Obtain any required consent before running the script.
 
 ```html
-<script async src="https://maskbreak.com/assets/sentinel.js"></script>
+<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
 
 <form class="monocle-enriched" method="post" action="/signup">
   <!-- your fields; the script adds monocle, sentinel_fp, sentinel_probe and sentinel_tz -->
@@ -44,6 +52,9 @@ browser part sends it:
 | `sentinel_fp` (browser check) | `fingerprintEventId` | `fingerprintEventId` (`fingerprint_event_id=` in `evaluate()`) |
 | `sentinel_probe` (browser evidence for Mask ID) | `browserProbe` | `browserProbe` (`browser_probe=` in `evaluate()`) |
 | `sentinel_tz` (time zone) | `tz` | `tz` (optional; `tz=` in `evaluate()` since 0.4.0) |
+
+Set `event` to `signup` in the server handler. Project setup matches this label
+to the form and requires both network and browser evidence on a live check.
 
 Start in watch mode: every submission is checked and logged, a submission with
 a missing field included (the dashboard then says which half did not arrive),
@@ -90,14 +101,14 @@ def maskbreak_check(data, action):
     tz = data.get("tz") or data.get("sentinel_tz")
     try:
         if token:
-            result = sentinel.evaluate(token=token, fingerprint_event_id=event_id, browser_probe=probe, tz=tz)
+            result = sentinel.evaluate(event=action, token=token, fingerprint_event_id=event_id, browser_probe=probe, tz=tz)
             if result.is_fixture:  # a test or sample answer: anyone can send a test token
                 return None, "test answer, not a real visitor"
             if result.degraded:  # the network check could not run for it: no verdict either
                 return None, "degraded answer, no network check"
             return result.decision, result.reasons
         if MODE != "enforce":
-            raw = report_without_token({"fingerprintEventId": event_id, "browserProbe": probe, "tz": tz})
+            raw = report_without_token({"event": action, "fingerprintEventId": event_id, "browserProbe": probe, "tz": tz})
             return raw.get("decision"), raw.get("reasons")
         return None, "no network token"
     except Exception as e:  # SentinelError, or the plain HTTP call failing
@@ -136,7 +147,18 @@ Since v0.2.5, `Sentinel()` without a key reads `MASKBREAK_API_KEY`; the older
 
 ## What's new
 
-### 0.4.4
+### 0.5.0
+
+**Upgrading from 0.4.x**
+
+Remove calls to `Sentinel.lookup(ip)` before upgrading. Standalone IP lookups
+have been retired, and there is no address-only replacement. For website checks,
+collect browser evidence and call `Sentinel.evaluate()` as shown in the
+[quick start](#quick-start). See the [API change notice](https://docs.maskbreak.com/api/stability).
+
+The deprecated `phone` argument is accepted for compatibility and no longer
+sent. Remove any dependency on the `bot_anti_detect_chrome` convenience
+property. Existing device fields are available in `result.device`.
 
 Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
 
@@ -162,7 +184,7 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
 
 ### 0.4.0 (2026-10-27)
 
-- Added time zone and contact fields, plus sign-in outcomes for account linking.
+- Added time zone and sign-in outcomes for account linking.
 - A value the API would ignore or misread (an `event` such as `"signin"`, a
   `login_succeeded` that is not `True` or `False`) raises `SentinelError`
   before anything is sent, instead of a check that quietly runs without it.
@@ -171,26 +193,16 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
   `Sentinel(warn_missing_browser_part=False)` turns it off.
 - New `sentinel.setup_status()` (`GET /v1/setup`) says whether your checks
   arrive complete and what to fix.
-- `EvaluateResult` gains `phone`,
-  `timezone`, `degraded`, `sandbox`, `sample`, `device_evidence`, `evidence`,
+- `EvaluateResult` gains `timezone`, `degraded`, `sandbox`, `sample`, `device_evidence`, `evidence`,
   `rule_matched`, `exception_matched` and `evaluated_in_ms`.
 
-Check the signup email against the disposable-domain feed (and, with email
-and phone intelligence on, get the provider's score; Maskbreak never stores
-the address), or look up an arbitrary IP with no browser token at all:
+Include the signup email to check its domain against the disposable-domain feed.
 
 ```python
-result = sentinel.evaluate(token=tok, email=data["email"])
+result = sentinel.evaluate(event="signup", token=tok, email=data["email"])
 if result.raw.get("email", {}).get("disposable"):
     ...  # burner domain — decision is escalated allow → review
-
-info = sentinel.lookup("185.220.101.34")  # GET /v1/lookup/{ip} — same key; its own monthly allowance (30x your checks)
-print(info["verdict"])                   # 'allow' | 'review' | 'block'
-print(info["signals"])                   # {'vpn': ..., 'proxied': ..., 'tor': ..., 'dch': ..., 'anon': ...}
 ```
-
-An address lookup checks Tor exits and cloud servers only. It is not a visitor
-check and does not stand in for the three steps above.
 
 ## What you get back
 
@@ -204,15 +216,14 @@ class EvaluateResult:
     risk_score: int | None      # 0..100
     ip: str | None
     country: str | None         # ISO-2
-    network: dict               # {vpn, proxy, privacy_relay, datacenter, anonymous, tor, residential, service}
+    network: dict               # {vpn, proxy, privacy_relay, datacenter, anonymous, residential, service}
     device: dict                # antidetect (incl. antidetect_product/antidetect_label) / automation / emulator signals
     # Convenience properties on EvaluateResult:
     # result.antidetect_product     -> 'AdsPower' | 'GoLogin' | ... | None
     # result.antidetect_confidence  -> 'confirmed' | 'likely' | None
     # result.antidetect_label       -> 'Antidetect browser "AdsPower" detected' | None
     reasons: list[str]          # machine-readable codes
-    email: dict | None          # {disposable: bool, ...} — present when you passed email=;
-                                # with email and phone intelligence on, also checked/score/risk/signals
+    email: dict | None          # {disposable: bool, ...} when you passed email=
     account: dict | None        # the account network (since 0.3.1): present when you
                                 # passed account_id= with a live key
     decision_source: str | None # 'rules' | 'exception' when your policy matched
@@ -220,7 +231,6 @@ class EvaluateResult:
     test: bool                  # True for test-token / test-key calls
     raw: dict                   # full upstream response
     # Since 0.4.0:
-    phone: dict | None             # phone=: {checked, score, risk, signals, ...} or {checked: False, why}
     timezone: dict | None          # tz=: {reported, country, matches_ip, checked}
     degraded: bool                 # True when the network part was unavailable (no or an unreadable token)
     sandbox: bool                  # True when the public sk_test_sandbox key answered
@@ -248,11 +258,11 @@ Or use the [interactive playground](https://maskbreak.com/api#playground).
 
 ## Frontend setup
 
-Add the Maskbreak SDK to the page with your form. One script loads **both**
-layers — network (VPN/proxy/datacenter) and device (antidetect/bot/tampering):
+One script loads the network and device checks. Replace `YOUR_SITE_ID` with
+the public site ID for this hostname from the [quick start](#quick-start).
 
 ```html
-<script async src="https://maskbreak.com/assets/sentinel.js"></script>
+<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
 
 <!-- class="monocle-enriched" on the form itself, never on an input -->
 <form class="monocle-enriched" id="signup-form">
@@ -375,12 +385,6 @@ def login():
     return sign_in(user)  # your existing session code
 ```
 
-## Email and phone at signup
-
-With contact intelligence enabled, a visitor check can also evaluate an email address or phone number submitted with the signup. Inspect the returned contact fields and the overall decision in watch mode before enabling enforcement.
-
-[Contact fields and examples](https://maskbreak.com/api#email-phone-intelligence)
-
 ## Check your setup
 
 After you submit your form once, `setup_status()` (`GET /v1/setup`) tells you
@@ -400,7 +404,7 @@ if setup["next_step"]:
 | `message` / `next_step` | What the latest check showed, and what to do next (`None` when nothing is left) |
 | `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
 | `website` | `{"confirmed", "origin"}`: the website the first complete check came from |
-| `script_seen` | `{"origin", "at"}` where and when the page script last reported in, or `None` |
+| `script_seen` | Unverified page report (`origin, at, verified=False`) matching an independently confirmed website, or `None`. Use a live check to verify installation. |
 | `site_id`, `key_type`, `docs` | Your site ID, which key made the call (`live` or `test`), and a link to the guide |
 
 It works with the live key and the test key, and returns the answer as the API
@@ -427,14 +431,13 @@ The keyword-only arguments (since 0.4.0), each sent under the API's own name and
 | Argument | Sent as | Notes |
 |---|---|---|
 | `tz` | `tz` | The visitor's IANA time zone |
-| `phone` | `phone` | International format |
 | `event` | `event` | `login`, `signup`, `password_change`, `verification`, `logout`, `account_change`, `checkout` or `account_recovery`; `account_id` is optional. With `password_change`, `verification`, `logout` or `account_change`, `token` may be left out |
 | `login_succeeded` | `loginSucceeded` | With `login`: `True` or `False` |
 | `succeeded` | `succeeded` | With `password_change` or `verification`: `True` or `False` (absent means pending) |
 
 - `fingerprint_event_id` — adds the `device` signal block (antidetect, automation, emulator, …).
-- `account_id` — your own user id for this session, from your server-side session (never a form field); enables multi-accounting detection (`device.linked_accounts` / `device.multi_account`) and, with a live key, the `account` object (the account network, since 18 October 2026): devices per account, your accounts per device and per address in 24 hours, `new_device`, and the accounts it shares a device or an address with. `device_many_accounts` (3+ of your accounts on one device within 24 hours) raises an allow to review; `account_new_device`, `account_many_devices` and `ip_many_accounts` inform only. Maskbreak keeps the id as a keyed hash and, encrypted, for your console; nothing crosses customers. At sign-in, send it once the credential was accepted, or with `event="login"` and `login_succeeded`: since 5 November 2026 a check with `event` `login`, `verification` or `password_change` whose `login_succeeded` (or `succeeded`) is not `True` counts as a sign-in attempt, which adds nothing to the account's own devices or addresses.
-- `email` — adds `email.disposable` to the raw response; burner domains escalate `allow` to `review`. With email and phone intelligence on (the default for accounts created from 23 October 2026), `email` also carries the provider's `checked`, `score`, `risk` and `signals`, and each address scored uses one of the plan's daily email-and-phone checks.
+- `account_id` — your own user id for this session, from your server-side session (never a form field); enables multi-accounting detection (`device.linked_accounts` / `device.multi_account`) and, with a live key, the `account` object (the account network, since 18 October 2026): devices per account, your accounts per device in 24 hours, `new_device`, and the accounts it shares a device with. `device_many_accounts` (3+ of your accounts on one device within 24 hours) raises an allow to review; `account_new_device` and `account_many_devices` inform only. Maskbreak keeps the id as a keyed hash and, encrypted, for your console; nothing crosses customers. At sign-in, send it once the credential was accepted, or with `event="login"` and `login_succeeded`: since 5 November 2026 a check with `event` `login`, `verification` or `password_change` whose `login_succeeded` (or `succeeded`) is not `True` counts as a sign-in attempt, which adds nothing to the account's own devices or connected accounts.
+- `email` — adds `email.disposable` to the raw response. A disposable domain raises `allow` to `review` by default.
 
 This synchronous SDK forwards only these named inputs. It has no automatic retries, circuit breaker,
 or every REST endpoint. Device availability (`device_evidence`) and `degraded`
@@ -479,16 +482,6 @@ Wraps `GET /v1/setup` (since 0.4.0) and returns its answer as is: see
 [Check your setup](#check-your-setup). Raises `SentinelError` on network/API
 failure.
 
-### `sentinel.lookup(ip)`
-
-Returns the raw response dict for any public IPv4/IPv6 address (wraps `GET /v1/lookup/{ip}`): `verdict` (`allow`/`review`/`block`), `risk_score` (0–100), `known`, `signals` (`{vpn, proxied, tor, dch, anon}` or `None`), `network` (`{asn, org, country, city}`), `latency_ms`. Has its own monthly allowance, 30× the plan's checks. `known: False` means our feeds hold no data — it is **not** a clean guarantee.
-
-Production bare-IP lookup checks cloud ranges and Tor exits, not live-visit
-VPN/proxy evidence. Legacy `vpn`/`proxied` keys in the shape do not imply those
-checks ran. Use `evaluate()` with browser evidence for VPN/proxy checks. When
-obtaining an IP behind a proxy, trust forwarded headers only from configured
-trusted proxies; never blindly take the first client-supplied value.
-
 ## Testing
 
 Deterministic `test_*` tokens exercise response handling, not detection quality.
@@ -497,12 +490,10 @@ usage or trigger webhooks; console-originated live-key fixtures can be stored
 as test events. Personal rules and exception pins can change fixture decisions.
 
 ```python
-result = s.evaluate(token="test_vpn")       # also: test_clean, test_proxy, test_datacenter, test_tor
+result = s.evaluate(token="test_vpn")       # also: test_clean, test_proxy, test_datacenter
 assert result.decision == "review"          # default policy, no overriding rules/pins
 assert result.test
 ```
-
-Test keys and test tokens skip contact scoring and consume no daily contact checks.
 
 No account yet? The public sandbox key accepts the same test tokens:
 
@@ -513,8 +504,7 @@ s = Sentinel(api_key="sk_test_sandbox")     # deterministic fixtures only, no li
 The public sandbox is separately rate-limited, accepts only supported fixture
 tokens, and does not store events or run live detection. It is not a production
 allowance. A personal `sk_test_...` key runs the live pipeline with real browser
-evidence and your policy (email and phone intelligence and
-the account network do not run for it, and it adds nothing to `times_seen` or
+evidence and your policy (the account network does not run for it, and it adds nothing to `times_seen` or
 `linked_accounts`, which its answers leave out); resulting events are stored with `is_test` set, kept
 out of your stats and never fire webhooks, and their checks count toward the
 monthly allowance (the fixed `test_*` tokens do not). Test keys still have rate
@@ -561,19 +551,18 @@ your outage policy meanwhile.
 
 ## Rate limits
 
-Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). IP lookups (`lookup()`) have their own monthly allowance, 30× the plan's checks (300,000 on Free). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. At this limit, the examples log the refusal. Set `MASKBREAK_QUOTA_VERIFY_ACTIONS=checkout,account_recovery` on your server to require verification for those actions in enforce mode. Other actions continue unchecked.
+Visitor checks (`evaluate()`) are counted per calendar month in UTC, with no hourly cap: **Free — 10,000 a month, no credit card**; paid plans from €29 a month ([pricing](https://maskbreak.com/pricing)). A used-up month answers `429` with `code: "monthly_quota_exceeded"` and `Retry-After` until the 1st; there are no overage charges. At this limit, the examples log the refusal. Set `MASKBREAK_QUOTA_VERIFY_ACTIONS=checkout,account_recovery` on your server to require verification for those actions in enforce mode. Other actions continue unchecked.
 
 ## What Maskbreak detects
 
-SDK-backed visits can supply VPN/proxy, cloud-hosting and Tor signals, with VPN/proxy service names when known. Available device intelligence adds browser tampering, automation, emulator and virtual-machine signals. Coverage depends on the evidence available; these are not guarantees of detecting every product or visitor. Bare-IP lookup is limited to public cloud-range and Tor evidence.
+Visitor checks can identify VPNs, proxies and cloud hosting. When known, the response names the VPN or proxy service. Device evidence can indicate browser tampering, automation, emulators and virtual machines. Check which readings arrived before using a recommendation.
 
 ## Related
 
 - **Node.js SDK** — [`@sentinelsup/sdk`](https://github.com/sentinelsup/maskbreak-node) on npm
 - [Test your connection](https://maskbreak.com/#scanner)
-- [Look up an IP address with the API](https://maskbreak.com/api#lookup)
-- **API docs** — [maskbreak.com/api](https://maskbreak.com/api)
+- **API docs** — [docs.maskbreak.com/api](https://docs.maskbreak.com/api)
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.5.0/LICENSE).

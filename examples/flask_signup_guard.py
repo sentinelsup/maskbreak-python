@@ -27,7 +27,7 @@ def signup() -> object:
 
     # No token (a blocked collector) raises SentinelError too: it lands in the fallback below.
     try:
-        result = sentinel.evaluate(token=token,
+        result = sentinel.evaluate(event="signup", token=token,
                                    fingerprint_event_id=payload.get("fingerprintEventId"),
                                    email=email)
     except SentinelError as e:
