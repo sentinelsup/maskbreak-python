@@ -3,12 +3,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-# NOTE: "sentinel-sdk" on PyPI is squatted by an unrelated third party
-# ("NAST0R"). Never publish or document that name — users following it
-# would install a stranger's code. "sentinelsup" matches the npm scope
-# (@sentinelsup/sdk).
-name = "sentinelsup"
-version = "0.5.0"
+name = "maskbreak"
+version = "0.6.0"
 description = "Official Maskbreak SDK for checking signups, logins and checkouts with network and browser evidence."
 readme = "README.md"
 requires-python = ">=3.8"
@@ -18,7 +14,7 @@ authors = [
 ]
 keywords = [
     "fraud-detection", "vpn-detection", "proxy-detection", "bot-detection",
-    "antidetect-browser", "device-fingerprinting", "sentinel", "api"
+    "antidetect-browser", "device-fingerprinting", "maskbreak", "api"
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -32,6 +28,8 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Internet :: WWW/HTTP",
     "Topic :: Security",
     "Typing :: Typed",
@@ -45,4 +43,4 @@ Repository = "https://github.com/sentinelsup/maskbreak-python"
 Issues = "https://github.com/sentinelsup/maskbreak-python/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["sentinel"]
+packages = ["maskbreak"]

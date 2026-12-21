@@ -15,7 +15,7 @@ import logging
 
 from django.http import JsonResponse
 
-from sentinel import Sentinel, SentinelError
+from maskbreak import Sentinel, SentinelError
 
 log = logging.getLogger(__name__)
 _GUARDED_PATHS = ("/api/checkout", "/api/withdraw", "/api/transfer")

@@ -1,7 +1,7 @@
 """Flask example — route signup risk; a VPN alone means review, not block.
 
 Run:
-    pip install flask sentinelsup
+    pip install flask maskbreak
     export MASKBREAK_API_KEY=sk_live_...
     python flask_signup_guard.py
 """
@@ -9,7 +9,7 @@ Run:
 import os
 from flask import Flask, abort, jsonify, request
 
-from sentinel import Sentinel, SentinelError
+from maskbreak import Sentinel, SentinelError
 
 app = Flask(__name__)
 sentinel = Sentinel()  # reads MASKBREAK_API_KEY (older SENTINEL_KEY still works)

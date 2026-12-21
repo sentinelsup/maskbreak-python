@@ -1,9 +1,8 @@
 """
-Sentinel Python SDK — thin, dependency-free wrapper around the Sentinel
-fraud detection API at https://maskbreak.com/v1/evaluate.
+Maskbreak Python SDK for visitor checks at https://maskbreak.com/v1/evaluate.
 
 Usage:
-    from sentinel import Sentinel, SentinelError
+    from maskbreak import Sentinel, SentinelError
     s = Sentinel()  # reads MASKBREAK_API_KEY from the env
     try:
         result = s.evaluate(token=request.form.get("monocle"),
@@ -24,7 +23,7 @@ from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 # Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
@@ -112,7 +111,7 @@ class _NoRedirect(request.HTTPRedirectHandler):
 
 
 class SentinelError(Exception):
-    """Raised on any Sentinel API or transport failure, and (since 0.4.0) for an
+    """Raised on any Maskbreak API or transport failure, and (since 0.4.0) for an
     evaluate() input the API would ignore or misread."""
 
     def __init__(
@@ -307,7 +306,7 @@ class SetupStatus(TypedDict):
 
 
 class Sentinel:
-    """Sentinel API client. Pass an API key from https://maskbreak.com/dashboard."""
+    """Maskbreak API client. Pass an API key from https://maskbreak.com/dashboard."""
 
     def __init__(
         self,
@@ -366,7 +365,7 @@ class Sentinel:
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
-                "User-Agent": f"sentinel-python/{__version__}",
+                "User-Agent": f"maskbreak-python/{__version__}",
             },
         )
 
