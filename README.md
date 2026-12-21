@@ -2,15 +2,22 @@
 
 Evaluate a browser visit from a Python service. The client runs on the standard library and ships with type annotations.
 
-**Python 3.8+ · Standard library** · [PyPI package](https://pypi.org/project/sentinelsup/) · [API reference](https://docs.maskbreak.com/api)
+**Python 3.8+ · Standard library** · [PyPI package](https://pypi.org/project/maskbreak/) · [API reference](https://docs.maskbreak.com/api)
 
 ## Install
 
 ```sh
-pip install sentinelsup
+pip install maskbreak
 ```
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.5.0/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+**Migrating an existing app**
+
+Replace the `sentinelsup` dependency with `maskbreak` and update your Python
+imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
+`Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
+only installs the `maskbreak` module.
+
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.0/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -51,7 +58,7 @@ browser part sends it:
 | `monocle` (network token) | `token` | `token` |
 | `sentinel_fp` (browser check) | `fingerprintEventId` | `fingerprintEventId` (`fingerprint_event_id=` in `evaluate()`) |
 | `sentinel_probe` (browser evidence for Mask ID) | `browserProbe` | `browserProbe` (`browser_probe=` in `evaluate()`) |
-| `sentinel_tz` (time zone) | `tz` | `tz` (optional; `tz=` in `evaluate()` since 0.4.0) |
+| `sentinel_tz` (time zone) | `tz` | `tz` (optional; `tz=` in `evaluate()`) |
 
 Set `event` to `signup` in the server handler. Project setup matches this label
 to the form and requires both network and browser evidence on a live check.
@@ -67,7 +74,7 @@ import os
 import urllib.request
 
 from flask import Flask, abort, request
-from sentinel import Sentinel
+from maskbreak import Sentinel
 
 app = Flask(__name__)
 sentinel = Sentinel()  # reads MASKBREAK_API_KEY from the environment
@@ -142,14 +149,7 @@ clean visit; `degraded` describes the network layer only. The full enforce
 policy (review, missing evidence, test and degraded answers) is in
 [integrate.md](https://maskbreak.com/integrate.md).
 
-Since v0.2.5, `Sentinel()` without a key reads `MASKBREAK_API_KEY`; the older
-`SENTINEL_KEY` and `SENTINEL_API_KEY` names are still read as fallbacks.
-
-## What's new
-
-### 0.5.0
-
-**Upgrading from 0.4.x**
+## Migrating visitor checks
 
 Remove calls to `Sentinel.lookup(ip)` before upgrading. Standalone IP lookups
 have been retired, and there is no address-only replacement. For website checks,
@@ -162,39 +162,7 @@ property. Existing device fields are available in `result.device`.
 
 Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
 
-### 0.4.2
-
-- A `token` that is only whitespace (a space, a tab, a line break, U+00A0,
-  U+FEFF) counts as missing: `evaluate()` raises `SentinelError`, as for no
-  token, and nothing is sent. The API reads such a token as no token and
-  answers a degraded allow, so a visitor who typed a space into the token field
-  turned the refusal of a missing token into an allow. A real token is sent
-  unchanged.
-- The quick start's `maskbreak_check()` and the login example hold a degraded
-  answer (`result.degraded`) in enforce mode, as
-  [integrate.md](https://maskbreak.com/integrate.md) does: it had no network
-  check.
-- `result.is_suspicious` is `True` for a test, sandbox or sample answer, as
-  `is_blocked` has been since 0.3.0. A visitor could type a public test token
-  such as `test_clean` into your form field and get an allow, and
-  `is_suspicious` read that answer as clean. A client made with
-  `Sentinel(allow_test_results=True)` lets the decision decide, for your own
-  test runs. `is_fixture` also reads `test` from `raw`, for an `EvaluateResult`
-  you build yourself.
-
-### 0.4.0 (2026-10-27)
-
-- Added time zone and sign-in outcomes for account linking.
-- A value the API would ignore or misread (an `event` such as `"signin"`, a
-  `login_succeeded` that is not `True` or `False`) raises `SentinelError`
-  before anything is sent, instead of a check that quietly runs without it.
-- A check sent without `fingerprint_event_id` issues one
-  `MissingBrowserPartWarning` per process: such checks have no browser part.
-  `Sentinel(warn_missing_browser_part=False)` turns it off.
-- New `sentinel.setup_status()` (`GET /v1/setup`) says whether your checks
-  arrive complete and what to fix.
-- `EvaluateResult` gains `timezone`, `degraded`, `sandbox`, `sample`, `device_evidence`, `evidence`,
-  `rule_matched`, `exception_matched` and `evaluated_in_ms`.
+### Check a signup email
 
 Include the signup email to check its domain against the disposable-domain feed.
 
@@ -224,13 +192,12 @@ class EvaluateResult:
     # result.antidetect_label       -> 'Antidetect browser "AdsPower" detected' | None
     reasons: list[str]          # machine-readable codes
     email: dict | None          # {disposable: bool, ...} when you passed email=
-    account: dict | None        # the account network (since 0.3.1): present when you
+    account: dict | None        # the account network, present when you
                                 # passed account_id= with a live key
     decision_source: str | None # 'rules' | 'exception' when your policy matched
     engine_decision: str | None # engine's own verdict when policy changed the decision
     test: bool                  # True for test-token / test-key calls
     raw: dict                   # full upstream response
-    # Since 0.4.0:
     timezone: dict | None          # tz=: {reported, country, matches_ip, checked}
     degraded: bool                 # True when the network part was unavailable (no or an unreadable token)
     sandbox: bool                  # True when the public sk_test_sandbox key answered
@@ -241,10 +208,10 @@ class EvaluateResult:
     exception_matched: list | None # pins that matched
     evaluated_in_ms: int | None
 
-    is_suspicious: bool         # True for a non-null decision other than 'allow', or (since
-                                # 0.4.2) for any fixture answer unless Sentinel(allow_test_results=True)
+    is_suspicious: bool         # True for a non-null decision other than 'allow', or for
+                                # any fixture answer unless Sentinel(allow_test_results=True)
     is_fixture: bool            # True for a test-token, test-key, sandbox or sample answer
-    is_blocked: bool            # True if decision == 'block', or (since 0.3.0) for any
+    is_blocked: bool            # True if decision == 'block', or for any
                                 # fixture answer unless Sentinel(allow_test_results=True)
 ```
 
@@ -254,7 +221,7 @@ Try the live sample (same shape, no key needed):
 curl "https://maskbreak.com/v1/evaluate/sample?scenario=vpn"
 ```
 
-Or use the [interactive playground](https://maskbreak.com/api#playground).
+Or use the [interactive playground](https://docs.maskbreak.com/playground).
 
 ## Frontend setup
 
@@ -340,7 +307,7 @@ Use the account ID from your server and the credential result from your existing
 
 ```python
 import os
-from sentinel import SentinelError
+from maskbreak import SentinelError
 
 
 def evidence(data):
@@ -408,7 +375,7 @@ if setup["next_step"]:
 | `site_id`, `key_type`, `docs` | Your site ID, which key made the call (`live` or `test`), and a link to the guide |
 
 It works with the live key and the test key, and returns the answer as the API
-sends it, a dict (typed as `sentinel.SetupStatus` for type checkers).
+sends it, a dict (typed as `maskbreak.SetupStatus` for type checkers).
 
 ## API
 
@@ -420,13 +387,13 @@ sends it, a dict (typed as `sentinel.SetupStatus` for type checkers).
 | `endpoint` | `https://maskbreak.com` | Override base URL (for testing) |
 | `timeout` | `5.0` | Per-request timeout in seconds |
 | `allow_test_results` | `False` | Only for your own test runs: `is_blocked` and `is_suspicious` treat test, sandbox and sample answers as a normal decision |
-| `warn_missing_browser_part` | `True` | `False` turns off the one-time `MissingBrowserPartWarning` (since 0.4.0) |
+| `warn_missing_browser_part` | `True` | `False` turns off the one-time `MissingBrowserPartWarning` |
 
 ### `sentinel.evaluate(token=None, fingerprint_event_id=None, account_id=None, email=None, *, ...)`
 
 Returns `EvaluateResult`. Raises `SentinelError` when `token` is missing, empty or only whitespace (except for the four account events below), for a value the API would ignore or misread, and on network/API failure.
 
-The keyword-only arguments (since 0.4.0), each sent under the API's own name and only when given:
+The keyword-only arguments, each sent under the API's own name and only when given:
 
 | Argument | Sent as | Notes |
 |---|---|---|
@@ -441,7 +408,7 @@ The keyword-only arguments (since 0.4.0), each sent under the API's own name and
 
 This synchronous SDK forwards only these named inputs. It has no automatic retries, circuit breaker,
 or every REST endpoint. Device availability (`device_evidence`) and `degraded`
-are fields of the result since 0.4.0 and stay in `raw`; missing device evidence
+are fields of the result and stay in `raw`; missing device evidence
 must not be treated as a clean device result. Account linking
 (`linked_accounts`) is customer-scoped; device `first_seen`/`times_seen` history
 is not customer-scoped.
@@ -471,14 +438,14 @@ signed. Never send the entire header collection, cookies or authorization
 credentials.
 
 A match returns `result.agent`. A self-declared User-Agent can be copied.
-For crawlers without a browser token, use [POST /v1/evaluate](https://maskbreak.com/api#evaluate)
+For crawlers without a browser token, use [POST /v1/evaluate](https://docs.maskbreak.com/api/evaluate)
 directly. Set `recordAgent` to `true` in JSON (`record_agent=True` in the SDK)
 to count and record an otherwise silent tokenless match. The SDK's token
 requirements still apply.
 
 ### `sentinel.setup_status()`
 
-Wraps `GET /v1/setup` (since 0.4.0) and returns its answer as is: see
+Wraps `GET /v1/setup` and returns its answer as is: see
 [Check your setup](#check-your-setup). Raises `SentinelError` on network/API
 failure.
 
@@ -530,7 +497,7 @@ available. Redirects are rejected to avoid forwarding credentials. Configure the
 final API base URL; the client does not retry automatically.
 
 ```python
-from sentinel import Sentinel, SentinelError
+from maskbreak import Sentinel, SentinelError
 
 try:
     result = sentinel.evaluate(token=tok)
@@ -565,4 +532,4 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.5.0/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.0/LICENSE).

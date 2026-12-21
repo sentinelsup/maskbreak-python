@@ -1,0 +1,107 @@
+name: Publish maskbreak to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version matching the v-prefixed tag on main (for example 0.6.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-maskbreak
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'sentinelsup/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Require a matching tag on the selected main commit
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse --verify "refs/tags/v${VERSION}^{commit}")" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python - <<'PY'
+          import os, tomllib
+          from pathlib import Path
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          if project["name"] != "maskbreak" or project["version"] != os.environ["VERSION"]:
+              raise SystemExit("Package name or version does not match the requested release")
+          PY
+      - name: Test and build distributions
+        run: |
+          python -m unittest discover -s tests -v
+          python -m pip install build==1.6.1 hatchling==1.33.0 twine==7.0.0
+          python -m build --no-isolation
+          python -m twine check --strict dist/*
+      - name: Verify the project and version in both distributions
+        run: |
+          python - <<'PY'
+          import os, tarfile, zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          base = f"maskbreak-{version}"
+          wheel = Path(f"dist/{base}-py3-none-any.whl")
+          source = Path(f"dist/{base}.tar.gz")
+          if set(Path("dist").iterdir()) != {wheel, source}:
+              raise SystemExit("Unexpected distribution files")
+          with zipfile.ZipFile(wheel) as archive:
+              wheel_metadata = archive.read(f"{base}.dist-info/METADATA")
+              if any(name.startswith("sentinel/") for name in archive.namelist()):
+                  raise SystemExit("Unexpected legacy module in wheel")
+          with tarfile.open(source) as archive:
+              source_metadata = archive.extractfile(f"{base}/PKG-INFO").read()
+          for data in (wheel_metadata, source_metadata):
+              metadata = BytesParser().parsebytes(data)
+              if metadata.get_all("Name") != ["maskbreak"] or metadata.get_all("Version") != [version]:
+                  raise SystemExit("Unexpected distribution metadata")
+          PY
+          python -m pip install --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          python -I -c 'from maskbreak import Sentinel, __version__; import os; assert __version__ == os.environ["VERSION"]'
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maskbreak-distributions
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: github.repository == 'sentinelsup/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/maskbreak/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

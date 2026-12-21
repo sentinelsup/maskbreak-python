@@ -13,8 +13,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
-import sentinel as sentinel_module
-from sentinel import EvaluateResult, MissingBrowserPartWarning, Sentinel, SentinelError
+import maskbreak
+from maskbreak import EvaluateResult, MissingBrowserPartWarning, Sentinel, SentinelError
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -198,7 +198,7 @@ class FixtureAndKeyTests(unittest.TestCase):
     def test_no_error_text_carries_the_key(self):
         client = Sentinel("sk_live_secret_value_123", "http://127.0.0.1:9")
         boom = ValueError("Invalid header value b'Bearer sk_live_secret_value_123'")
-        with patch("sentinel.request.OpenerDirector.open", side_effect=boom):
+        with patch("maskbreak.request.OpenerDirector.open", side_effect=boom):
             with self.assertRaises(SentinelError) as caught:
                 client.setup_status()
         self.assertNotIn("sk_live_secret_value_123", str(caught.exception))
@@ -451,7 +451,7 @@ class EvaluateFieldTests(unittest.TestCase):
         method, path, headers, body = self.server.calls[0]
         self.assertEqual((method, path, body), ("GET", "/v1/setup", b""))
         self.assertEqual(headers["Authorization"], "Bearer sk_live_fields")
-        self.assertEqual(headers["User-Agent"], "sentinel-python/" + sentinel_module.__version__)
+        self.assertEqual(headers["User-Agent"], "maskbreak-python/" + maskbreak.__version__)
         self.server.reply = (401, b'{"error":"Invalid API Key."}', {})
         with self.assertRaises(SentinelError) as caught:
             self.client.setup_status()
@@ -477,11 +477,11 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
     def setUp(self):
         self.server.calls = []
         self.server.reply = (200, b'{"decision":"allow"}', {})
-        self.saved = sentinel_module._missing_browser_part_warned
-        sentinel_module._missing_browser_part_warned = False   # a process that has not warned yet
+        self.saved = maskbreak._missing_browser_part_warned
+        maskbreak._missing_browser_part_warned = False   # a process that has not warned yet
 
     def tearDown(self):
-        sentinel_module._missing_browser_part_warned = self.saved
+        maskbreak._missing_browser_part_warned = self.saved
 
     def caught(self, run):
         with warnings.catch_warnings(record=True) as seen:
@@ -513,7 +513,7 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
         def run():
             Sentinel("k", self.endpoint, warn_missing_browser_part=False).evaluate("eyJ.live.token")
         self.assertEqual(self.caught(run), [])
-        self.assertFalse(sentinel_module._missing_browser_part_warned)
+        self.assertFalse(maskbreak._missing_browser_part_warned)
         self.assertEqual(len(self.caught(lambda: Sentinel("k", self.endpoint).evaluate(
             "eyJ.live.token", event="login", account_id="u"))), 1)
 
@@ -537,10 +537,12 @@ class MissingBrowserPartWarningTests(unittest.TestCase):
 
 
 class VersionTests(unittest.TestCase):
-    def test_the_package_and_the_module_agree_on_0_4_3(self):
+    def test_distribution_and_module_names_and_versions_match(self):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.5.0")
-        self.assertEqual(sentinel_module.__version__, "0.5.0")
+        self.assertRegex(pyproject, r'(?m)^name = "maskbreak"$')
+        self.assertEqual(Sentinel.__module__, "maskbreak")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.6.0")
+        self.assertEqual(maskbreak.__version__, "0.6.0")
 
 
 if __name__ == "__main__":

@@ -15,10 +15,10 @@ jobs:
       matrix:
         python: ['3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests -v
@@ -30,4 +30,13 @@ jobs:
           python -m twine check dist/*
           python -m pip install --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
-          python -c "from sentinel import Sentinel, SentinelError; assert Sentinel('sk_test_fixture').api_key == 'sk_test_fixture'"
+          python - <<'PY'
+          from importlib.metadata import distribution
+          from maskbreak import Sentinel, SentinelError, __version__
+          sdk = distribution("maskbreak")
+          assert sdk.version == __version__
+          assert Sentinel("sk_test_fixture").api_key == "sk_test_fixture"
+          files = {str(path) for path in sdk.files}
+          assert "maskbreak/py.typed" in files
+          assert not any(path.startswith("sentinel/") for path in files)
+          PY
