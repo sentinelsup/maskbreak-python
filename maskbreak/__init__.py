@@ -13,17 +13,21 @@ Usage:
         abort(403)
 """
 
+import io
 import json
 import os
 import re
+import socket
+import time
 import warnings
 from dataclasses import dataclass, field
+from http import client
 from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast
 from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 # Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
@@ -103,6 +107,52 @@ def _blank_token(value: Any) -> bool:
     return isinstance(value, str) and value.strip(_JS_WHITESPACE) == ""
 
 
+class _Reader(io.RawIOBase):
+    """Reads until one fixed time. A socket starts its own limit again with every byte."""
+
+    def __init__(self, sock: Any, ends: float) -> None:
+        self._sock, self._ends, self._raw = sock, ends, sock.makefile("rb", buffering=0)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> Optional[int]:
+        left = self._ends - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("timed out")
+        self._sock.settimeout(left)
+        return cast(Optional[int], self._raw.readinto(buffer))
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+class _Limited(request.HTTPSHandler, request.HTTPHandler):
+    """Opens connections whose whole answer has to be here by one fixed time."""
+
+    def __init__(self, ends: float) -> None:
+        super().__init__()
+        self._ends = ends
+
+    def _open(self, kind: Any, req: Any, **options: Any) -> Any:
+        ends = self._ends
+
+        class Response(client.HTTPResponse):
+            def __init__(self, sock: Any, *args: Any, **kwargs: Any) -> None:
+                super().__init__(sock, *args, **kwargs)
+                self.fp.close()
+                self.fp = io.BufferedReader(_Reader(sock, ends))
+
+        return self.do_open(type("Connection", (kind,), {"response_class": Response}), req, **options)
+
+    def http_open(self, req: Any) -> Any:
+        return self._open(client.HTTPConnection, req)
+
+    def https_open(self, req: Any) -> Any:
+        return self._open(client.HTTPSConnection, req, context=getattr(self, "_context", None))
+
+
 class _NoRedirect(request.HTTPRedirectHandler):
     """Do not forward API credentials or replay calls at a redirect target."""
 
@@ -130,6 +180,7 @@ class EvaluateResult:
     """Structured response from /v1/evaluate."""
 
     decision: Optional[str] = None
+    # Deprecated: leaves the API on 2027-03-31. Use decision and reasons.
     risk_score: Optional[int] = None
     ip: Optional[str] = None
     country: Optional[str] = None
@@ -236,9 +287,22 @@ class EvaluateResult:
 
     @property
     def mask_id_basis(self) -> Optional[Literal["graphics", "browser"]]:
-        """Graphics profiles can match across browsers. The fallback is browser-specific."""
+        """An ID from graphics can match across browsers. The fallback is browser-specific."""
         val = self.device.get("mask_id_basis") if isinstance(self.device, dict) else None
         return val if val in ("graphics", "browser") else None
+
+    @property
+    def mask_id_exact(self) -> Optional[bool]:
+        """True when the ID stands for one computer or phone, whichever browser it uses.
+        False when similar devices can share it."""
+        val = self.device.get("mask_id_exact") if isinstance(self.device, dict) else None
+        return val if isinstance(val, bool) else None
+
+    @property
+    def mask_id_browsers(self) -> List[str]:
+        """Browsers and antidetect browsers seen on this device in the past 90 days, with an exact ID only."""
+        val = self.device.get("mask_id_browsers") if isinstance(self.device, dict) else None
+        return [name for name in val if isinstance(name, str)] if isinstance(val, list) else []
 
     @property
     def mask_id_times_seen(self) -> Optional[int]:
@@ -279,8 +343,8 @@ class SetupStatus(TypedDict):
     ``status`` is what the latest check showed: waiting (no check in the last 7 days, and none complete before), complete
     (both parts, live key), missing_network (no network token),
     network_unavailable (a token that could not be read), missing_device (no
-    browser event id), device_unavailable (a browser event that could not be
-    verified), test_mode (a test token, or the test key without both parts),
+    device check result), device_unavailable (a result that could not be
+    read), test_mode (a test token, or the test key without both parts),
     test_complete (the test key with both parts: swap in the live key),
     ip_restricted (refused by your allowed server addresses), rate_limited
     (refused by an hourly limit; no account has one since 2026-10-29),
@@ -370,7 +434,8 @@ class Sentinel:
         )
 
         try:
-            with request.build_opener(_NoRedirect()).open(req, timeout=self.timeout) as resp:
+            limited = _Limited(time.monotonic() + self.timeout)
+            with request.build_opener(_NoRedirect(), limited).open(req, timeout=self.timeout) as resp:
                 try:
                     data = json.loads(resp.read().decode("utf-8"))
                 except (ValueError, UnicodeError):
@@ -397,7 +462,11 @@ class Sentinel:
                 body=err_body,
             ) from None
         except error.URLError as e:
+            if isinstance(e.reason, socket.timeout):
+                raise SentinelError(f"Sentinel: request timed out after {self.timeout}s") from None
             raise SentinelError(f"Sentinel: network error — {self._scrub(e.reason)}") from None
+        except socket.timeout:
+            raise SentinelError(f"Sentinel: request timed out after {self.timeout}s") from None
         except Exception as e:
             raise SentinelError(f"Sentinel: unexpected error — {self._scrub(e)}") from None
 
@@ -441,7 +510,7 @@ class Sentinel:
                 except for the account events password_change, verification,
                 logout and account_change (0.4.0). A token that is only
                 whitespace counts as missing, as the API reads it (0.4.2).
-            fingerprint_event_id: Optional device event id for device signals.
+            fingerprint_event_id: The result of the device check (sentinel_fp in a form).
                 Without it the check has no browser part, and the SDK warns once
                 (see ``warn_missing_browser_part``).
             account_id: Optional account/user id, from your server-side session
@@ -472,7 +541,7 @@ class Sentinel:
                 ("login", "signup", "password_change" or "account_change").
 
         Returns:
-            EvaluateResult with decision, risk_score, network, device, and reasons.
+            EvaluateResult with decision, reasons, network and device.
 
         Raises:
             SentinelError: on a missing, empty or whitespace-only token
