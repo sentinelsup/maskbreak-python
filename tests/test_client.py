@@ -6,9 +6,10 @@ import re
 import runpy
 import sys
 import threading
+import time
 import unittest
 import warnings
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -35,6 +36,57 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.wfile.write(response)
 
     do_POST = do_GET
+
+
+class DripHandler(BaseHTTPRequestHandler):
+    """Sends its answer byte by byte, with a pause before each byte of the slow part."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        status, slow, pause = self.server.reply
+        body = b'{"decision":"allow","error":"Try later"}'
+        head = b"HTTP/1.1 %d Fixture\r\nContent-Length: %d\r\nX-Long: %s\r\n\r\n" % (status, len(body), b"x" * 30)
+        try:
+            for name, part in (("head", head), ("body", body)):
+                for i in range(len(part)):
+                    time.sleep(pause if name == slow else 0)
+                    self.wfile.write(part[i : i + 1])
+        except OSError:
+            pass  # the client did not wait
+
+
+class TimeLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), DripHandler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.client = Sentinel("sk_test_fixture", "http://127.0.0.1:%d" % self.server.server_port, timeout=0.6)
+
+    def test_the_limit_covers_the_whole_answer(self):
+        for status, slow in ((200, "head"), (200, "body"), (429, "head")):
+            with self.subTest(status=status, slow=slow):
+                self.server.reply = (status, slow, 0.1)
+                started = time.monotonic()
+                with self.assertRaisesRegex(SentinelError, "timed out after 0.6s"):
+                    self.client.evaluate(token="t")
+                self.assertLess(time.monotonic() - started, 1.6)
+        # The code of a refusal is known by then, so it is told.
+        self.server.reply = (429, "body", 0.1)
+        started = time.monotonic()
+        with self.assertRaises(SentinelError) as caught:
+            self.client.evaluate(token="t")
+        self.assertEqual(caught.exception.status, 429)
+        self.assertLess(time.monotonic() - started, 1.6)
+
+    def test_an_answer_in_small_pieces_is_put_together(self):
+        for slow in ("head", "body"):
+            self.server.reply = (200, slow, 0.001)
+            self.assertEqual(self.client.evaluate(token="t").decision, "allow")
 
 
 class ClientTests(unittest.TestCase):
@@ -279,20 +331,27 @@ class EvaluateFieldTests(unittest.TestCase):
 
     def test_mask_id_comes_from_the_response_to_loader_evidence(self):
         for basis in ("graphics", "browser"):
-            device = {"mask_id": "mid_0123456789abcdefghij-_", "mask_id_basis": basis,
+            exact = basis == "graphics"
+            device = {"mask_id": "mid_0123456789abcdefghij-_", "mask_id_basis": basis, "mask_id_exact": exact,
                       "mask_id_times_seen": 2, "times_seen": 1}
+            if exact:
+                device["mask_id_browsers"] = ["Chrome", "Safari"]
             self.server.reply = (200, json.dumps({"decision": "allow", "device": device}).encode(), {})
             result = self.client.evaluate("tok", "evt", browser_probe="sealed", site_id="site")
             self.assertEqual(self.body(), {"token": "tok", "fingerprintEventId": "evt",
                                            "browserProbe": "sealed", "siteId": "site"})
             self.assertEqual(result.mask_id, device["mask_id"])
             self.assertEqual(result.mask_id_basis, basis)
+            self.assertIs(result.mask_id_exact, exact)
+            self.assertEqual(result.mask_id_browsers, ["Chrome", "Safari"] if exact else [])
             self.assertEqual(result.mask_id_times_seen, 2)
-        for device in ({}, {"mask_id": "mid_short", "mask_id_basis": "unknown"},
-                       {"mask_id": 1, "mask_id_basis": []}):
+        for device in ({}, {"mask_id": "mid_short", "mask_id_basis": "unknown", "mask_id_exact": "yes"},
+                       {"mask_id": 1, "mask_id_basis": [], "mask_id_exact": 1, "mask_id_browsers": "Chrome"}):
             result = EvaluateResult(device=device)
             self.assertIsNone(result.mask_id)
             self.assertIsNone(result.mask_id_basis)
+            self.assertIsNone(result.mask_id_exact)
+            self.assertEqual(result.mask_id_browsers, [])
             self.assertIsNone(result.mask_id_times_seen)
         for invalid in (0, -1, 1.5, True, "2"):
             self.assertIsNone(EvaluateResult(device={"mask_id_times_seen": invalid}).mask_id_times_seen)
@@ -541,8 +600,8 @@ class VersionTests(unittest.TestCase):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
         self.assertRegex(pyproject, r'(?m)^name = "maskbreak"$')
         self.assertEqual(Sentinel.__module__, "maskbreak")
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.6.0")
-        self.assertEqual(maskbreak.__version__, "0.6.0")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.6.1")
+        self.assertEqual(maskbreak.__version__, "0.6.1")
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
-"""Django middleware example — score every request to high-value endpoints.
+"""Django middleware example — check every request to high-value endpoints.
 
 Add to settings.py MIDDLEWARE:
     "yourapp.middleware.SentinelMiddleware",
 
 Then ensure your frontend forwards the Sentinel token via the
-X-Sentinel-Token header, and the device event ID via
+X-Sentinel-Token header, and the device check result via
 X-Sentinel-Fingerprint-Event-Id. Only a live, non-degraded allow decision reaches
 the guarded view; test/sample/sandbox results and review require a separate
 verification flow. This is a middleware example,
@@ -48,7 +48,7 @@ class SentinelMiddleware:
         # A test or sample answer is not a real verdict: it gets the 409 below.
         if result.decision == "block" and not result.is_fixture:
             return JsonResponse(
-                {"error": "blocked", "risk_score": result.risk_score, "reasons": result.reasons},
+                {"error": "blocked", "reasons": result.reasons},
                 status=403,
             )
 
@@ -56,6 +56,6 @@ class SentinelMiddleware:
                 any(result.raw.get(flag) for flag in ("test", "sample", "sandbox", "degraded"))):
             return JsonResponse({"error": "additional verification required"}, status=409)
 
-        # Stash on request so the view can read decision/score
+        # Stash on request so the view can read the decision
         request.sentinel = result
         return self.get_response(request)

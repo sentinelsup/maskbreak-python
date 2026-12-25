@@ -17,7 +17,7 @@ imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
 only installs the `maskbreak` module.
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.0/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.1/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -180,8 +180,7 @@ Python 3.10+ annotation syntax for readability; the package minimum stays 3.8:
 ```python
 @dataclass
 class EvaluateResult:
-    decision: str | None        # 'allow' | 'review' | 'block'
-    risk_score: int | None      # 0..100
+    decision: str | None        # 'allow' | 'review' (challenge) | 'block'
     ip: str | None
     country: str | None         # ISO-2
     network: dict               # {vpn, proxy, privacy_relay, datacenter, anonymous, residential, service}
@@ -214,6 +213,9 @@ class EvaluateResult:
     is_blocked: bool            # True if decision == 'block', or for any
                                 # fixture answer unless Sentinel(allow_test_results=True)
 ```
+
+`risk_score`, `policy_score` and `device["tampering_score"]` are deprecated. They
+leave API answers on 31 March 2027. Use `decision` and `reasons`.
 
 Try the live sample (same shape, no key needed):
 
@@ -330,7 +332,7 @@ def login():
     result, month_used_up = None, False
     try:
         result = sentinel.evaluate(
-            **evidence(data),                                    # the browser's token, event ID, probe and time zone
+            **evidence(data),                                    # the browser's token, device check, probe and time zone
             event="login",
             account_id=str(user.id) if user else None,           # your own id for the account
             login_succeeded=password_ok,                         # send failed attempts too
@@ -366,7 +368,7 @@ if setup["next_step"]:
 
 | Key | What it says |
 |---|---|
-| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no browser event id), `device_unavailable` (a browser event that could not be verified), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
+| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no device check result), `device_unavailable` (a result that could not be read), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
 | `complete` | At least one complete live-key check has arrived |
 | `message` / `next_step` | What the latest check showed, and what to do next (`None` when nothing is left) |
 | `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
@@ -410,8 +412,8 @@ This synchronous SDK forwards only these named inputs. It has no automatic retri
 or every REST endpoint. Device availability (`device_evidence`) and `degraded`
 are fields of the result and stay in `raw`; missing device evidence
 must not be treated as a clean device result. Account linking
-(`linked_accounts`) is customer-scoped; device `first_seen`/`times_seen` history
-is not customer-scoped.
+(`linked_accounts`) is customer-scoped, and since 24 December 2026 so is the
+device `first_seen`/`times_seen` history.
 
 ### Mask ID
 
@@ -420,10 +422,15 @@ Forward `token`, `fingerprintEventId` and the unchanged `browserProbe` from
 `Sentinel.collect()` as `token`, `fingerprint_event_id` and `browser_probe`
 to `evaluate()`. Read `result.mask_id` and
 `result.mask_id_basis`. Both return `None` if device evidence is unavailable.
-A `graphics` profile can match across browsers.
-The `browser` fallback is browser-specific. Compare IDs only within one
-workspace, project and HTTPS origin. Similar devices can match, so never
-use Mask ID to authorize a visitor.
+An ID from `graphics` can match across browsers. The `browser` fallback is
+browser-specific. Compare IDs only within one workspace, project and HTTPS
+origin.
+
+`result.mask_id_exact` is `True` when the ID stands for one computer or phone,
+whichever browser it uses. `result.mask_id_browsers` then lists the browsers
+seen on it, such as `["Chrome", "Safari"]`. When it is `False`, similar devices
+can share the ID. Several people can use one device, so never use Mask ID to
+authorize a visitor.
 
 `result.mask_id_times_seen` counts verified visits with this Mask ID in
 the past 90 days, including this visit. Each event counts once, even on
@@ -532,4 +539,4 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.0/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.1/LICENSE).
