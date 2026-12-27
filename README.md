@@ -17,7 +17,7 @@ imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
 only installs the `maskbreak` module.
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.1/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.2/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -80,7 +80,7 @@ app = Flask(__name__)
 sentinel = Sentinel()  # reads MASKBREAK_API_KEY from the environment
 
 # Start in watch mode: log Maskbreak's answer and let everyone through.
-# When Events look right, set MASKBREAK_MODE=enforce and redeploy.
+# When the Visit log looks right, set MASKBREAK_MODE=enforce and redeploy.
 MODE = os.environ.get("MASKBREAK_MODE") or "watch"
 
 
@@ -138,7 +138,7 @@ def signup():
 
 **3. Submit your form once.** Run your app where you can open the page, on
 your computer or on your site, and submit the form once. The first check then
-appears in the dashboard (Integration tab and Events), and
+appears in the dashboard (Get started page and Visit log), and
 [`sentinel.setup_status()`](#check-your-setup) says whether it arrived complete
 and what to fix.
 
@@ -160,7 +160,7 @@ The deprecated `phone` argument is accepted for compatibility and no longer
 sent. Remove any dependency on the `bot_anti_detect_chrome` convenience
 property. Existing device fields are available in `result.device`.
 
-Use `checkout` or `account_recovery` as the event on a browser-backed check. The Events dashboard and CSV export can filter checks by these actions. Set the event from the handler processing the request.
+Use `checkout` or `account_recovery` as the event on a browser-backed check. The Visit log and its CSV export can filter checks by these actions. Set the event from the handler processing the request.
 
 ### Check a signup email
 
@@ -227,21 +227,9 @@ Or use the [interactive playground](https://docs.maskbreak.com/playground).
 
 ## Frontend setup
 
-One script loads the network and device checks. Replace `YOUR_SITE_ID` with
-the public site ID for this hostname from the [quick start](#quick-start).
-
-```html
-<script async src="https://maskbreak.com/assets/sentinel.js" data-site="YOUR_SITE_ID"></script>
-
-<!-- class="monocle-enriched" on the form itself, never on an input -->
-<form class="monocle-enriched" id="signup-form">
-  <!-- The SDK fills in:
-       <input type="hidden" name="monocle"     value="eyJ...">  (network)
-       <input type="hidden" name="sentinel_fp" value="a1b2..."> (device)
-       <input type="hidden" name="sentinel_probe" value="..."> (browser evidence)
-       <input type="hidden" name="sentinel_tz" value="Europe/Tallinn"> -->
-</form>
-```
+See the [quick start](#quick-start) for the script, CSP settings, POST form
+and field mappings. Only marked forms get hidden fields. Put
+`class="monocle-enriched"` on the `<form>` itself, never on an input.
 
 An ordinary form post carries the fields to your server, and the quick
 start maps them to the API's names. A form your JavaScript submits (fetch,
@@ -539,4 +527,4 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.1/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.2/LICENSE).

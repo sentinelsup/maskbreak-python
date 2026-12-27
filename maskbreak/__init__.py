@@ -27,7 +27,7 @@ from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.6.1"
+__version__ = "0.6.2"
 
 # Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
@@ -88,13 +88,9 @@ def _given(value: Any) -> bool:
     return value is not None and not (isinstance(value, str) and value == "")
 
 
-# The characters JavaScript's String.prototype.trim() removes. POST
-# /v1/evaluate reads a token made only of them as no token at all and answers
-# it with the degraded allow it gives a missing one, so such a token is missing
-# here too (0.4.2): the visitor chooses that field's value, and a space must not
-# turn the refusal of a missing token into an allow. str.strip() alone is a
-# different set (it misses U+FEFF, and also strips U+001C-U+001F and U+0085,
-# which the API reads as a token).
+# Visitors control the token. Match JavaScript's trim() when checking for a
+# blank value. Python's str.strip() misses U+FEFF and also strips U+001C-U+001F
+# and U+0085, which the API reads as tokens.
 _JS_WHITESPACE = (
     "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680"
     "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
@@ -196,10 +192,9 @@ class EvaluateResult:
     # Set by the client: Sentinel(allow_test_results=True) for your own test runs
     # lets is_blocked and is_suspicious follow the decision of a fixture answer.
     allow_test_results: bool = field(default=False, repr=False)
-    # The account network (since 0.3.1): present when account_id was sent with a
-    # live key. Last, so positional construction keeps working.
+    # Account network when account_id was sent with a live key.
     account: Optional[Dict[str, Any]] = None
-    # Historical provider responses. Keep their positions for existing consumers.
+    # Historical provider responses. Keep field order for positional callers.
     account_takeover: Optional[Dict[str, Any]] = None
     account_event: Optional[Dict[str, Any]] = None
     phone: Optional[Dict[str, Any]] = None
@@ -447,10 +442,11 @@ class Sentinel:
             raise
         except error.HTTPError as e:
             try:
-                err_body = json.loads(e.read().decode("utf-8"))
+                with e:
+                    err_body = json.loads(e.read().decode("utf-8"))
                 if not isinstance(err_body, dict):
                     raise ValueError("Expected an object")
-            except (OSError, ValueError, TypeError, UnicodeError):
+            except (OSError, ValueError, TypeError, UnicodeError, client.HTTPException):
                 raise SentinelError(
                     f"Sentinel: API returned {e.code} with an unreadable error response", status=e.code
                 ) from None
@@ -633,9 +629,7 @@ class Sentinel:
                     "ID for the session (a hash of it, for example)."
                 )
             payload["sessionId"] = session_id
-        for name in ("reason", "verificationType", "verifiedEvent"):
-            if name in picked:
-                payload[name] = picked[name]
+        payload.update(picked)
 
         # Account events may come from server code with no page in front of
         # them, and the fixed test_* tokens never carry a browser part; anything
@@ -686,10 +680,7 @@ class Sentinel:
         what to change. Works with the live key and the test key.
 
         Returns:
-            The answer as the API sends it (a dict): ``status``, ``complete``,
-            ``message``, ``next_step``, ``last_check_at``, ``complete_checks``,
-            ``last_complete_at``, ``website``, ``script_seen``, ``site_id``,
-            ``key_type`` and ``docs``. See :class:`SetupStatus`.
+            The :class:`SetupStatus` dict, including any extra fields sent by the API.
 
         Raises:
             SentinelError: on network failure, timeout, or a non-2xx response.

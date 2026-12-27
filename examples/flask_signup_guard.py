@@ -42,7 +42,6 @@ def signup() -> object:
         # Soft challenge: email verification, manual review, slower onboarding, etc.
         return jsonify({"ok": True, "needs_verification": True})
 
-    # Normal signup flow
     return jsonify({"ok": True})
 
 

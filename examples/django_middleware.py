@@ -56,6 +56,5 @@ class SentinelMiddleware:
                 any(result.raw.get(flag) for flag in ("test", "sample", "sandbox", "degraded"))):
             return JsonResponse({"error": "additional verification required"}, status=409)
 
-        # Stash on request so the view can read the decision
         request.sentinel = result
         return self.get_response(request)

@@ -1,5 +1,6 @@
 """Standard-library regression tests; all HTTP traffic stays on loopback."""
 
+import gc
 import json
 import os
 import re
@@ -89,12 +90,59 @@ class TimeLimitTests(unittest.TestCase):
             self.assertEqual(self.client.evaluate(token="t").decision, "allow")
 
 
-class ClientTests(unittest.TestCase):
+class CutOffHandler(BaseHTTPRequestHandler):
+    """Sends the bytes it is given and closes the connection."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.wfile.write(self.server.reply)
+
+
+class RefusalTests(unittest.TestCase):
+    def setUp(self):
+        self.server = HTTPServer(("127.0.0.1", 0), CutOffHandler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.client = Sentinel("sk_test_fixture", "http://127.0.0.1:%d" % self.server.server_port)
+
+    def test_a_refusal_that_breaks_off_is_still_a_sentinel_error_with_its_code(self):
+        whole = b'{"error":"Try later"}'
+        chunked = b"Transfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n" % (len(whole), whole)
+        for name, status, rest in (
+            ("half of the length it announced", 429, b"Content-Length: 200\r\n\r\n" + whole),
+            ("no last chunk", 503, chunked),
+            ("a chunk size without an end", 502, chunked + b"0" * 70000),
+        ):
+            with self.subTest(name):
+                self.server.reply = b"HTTP/1.1 %d Fixture\r\n%s" % (status, rest)
+                with self.assertRaisesRegex(SentinelError, "unreadable error response") as caught:
+                    self.client.evaluate(token="t")
+                self.assertEqual(caught.exception.status, status)
+
+    def test_a_refusal_leaves_no_connection_open(self):
+        # Python reports a forgotten one since 3.14.
+        whole = b'{"error":"Try later"}'
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            for length in (len(whole), 200):
+                self.server.reply = b"HTTP/1.1 429 Fixture\r\nContent-Length: %d\r\n\r\n%s" % (length, whole)
+                with self.assertRaises(SentinelError):
+                    self.client.evaluate(token="t")
+            gc.collect()
+        self.assertEqual([str(w.message) for w in seen if issubclass(w.category, ResourceWarning)], [])
+
+
+class FixtureServerTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = HTTPServer(("127.0.0.1", 0), FixtureHandler)
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
+        cls.endpoint = "http://127.0.0.1:%d" % cls.server.server_port
 
     @classmethod
     def tearDownClass(cls):
@@ -102,10 +150,12 @@ class ClientTests(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join()
 
+
+class ClientTests(FixtureServerTestCase):
     def setUp(self):
         self.server.calls = []
         self.server.reply = (200, b'{"decision":"review","future_field":true}', {})
-        self.client = Sentinel("sk_test_fixture", "http://127.0.0.1:%d" % self.server.server_port)
+        self.client = Sentinel("sk_test_fixture", self.endpoint)
 
     def test_evaluate_forwards_fields_and_preserves_additive_response(self):
         result = self.client.evaluate("fixture", "device-event", "account", "a@example.test")
@@ -198,6 +248,7 @@ class ClientTests(unittest.TestCase):
     def test_result_helpers_keep_review_distinct_from_block(self):
         for decision in ("allow", "review", "block"):
             result = EvaluateResult(decision=decision)
+            self.assertFalse(result.is_fixture)
             self.assertEqual(result.is_blocked, decision == "block")
             self.assertEqual(result.is_suspicious, decision != "allow")
 
@@ -213,9 +264,6 @@ class FixtureAndKeyTests(unittest.TestCase):
             self.assertTrue(result.is_blocked, marker)
         own = EvaluateResult(decision="allow", test=True, raw={"test": True}, allow_test_results=True)
         self.assertFalse(own.is_blocked)
-        plain = EvaluateResult(decision="allow", raw={})
-        self.assertFalse(plain.is_fixture)
-        self.assertFalse(plain.is_blocked)
 
     def test_fixture_answers_are_suspicious_unless_the_client_allows_test_results(self):
         # 0.4.2: the visitor chooses the token, and test_clean answers allow with
@@ -285,26 +333,13 @@ class DjangoGuardTests(unittest.TestCase):
                             token="fixture", event=event, fingerprint_event_id="device-event")
 
 
-class EvaluateFieldTests(unittest.TestCase):
+class EvaluateFieldTests(FixtureServerTestCase):
     """0.4.0: time zone and sign-in outcomes sent under the API's names."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.server = HTTPServer(("127.0.0.1", 0), FixtureHandler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join()
 
     def setUp(self):
         self.server.calls = []
         self.server.reply = (200, b'{"decision":"allow"}', {})
-        self.client = Sentinel("sk_live_fields", "http://127.0.0.1:%d" % self.server.server_port,
-                               warn_missing_browser_part=False)
+        self.client = Sentinel("sk_live_fields", self.endpoint, warn_missing_browser_part=False)
 
     def body(self, index=-1):
         return json.loads(self.server.calls[index][3])
@@ -429,10 +464,6 @@ class EvaluateFieldTests(unittest.TestCase):
         self.assertEqual(self.server.calls, [])
 
     def test_a_token_that_is_only_whitespace_counts_as_missing(self):
-        """0.4.2: the API reads a token that is blank after JavaScript's trim()
-        as no token and answers a degraded allow; a visitor who sent a space
-        turned the refusal of a missing token into that allow."""
-        self.server.reply = (200, b'{"decision":"allow","degraded":true}', {})
         blanks = (" ", "\t\n", "\u00a0", "\ufeff", "\u2028", "\u3000",
                   " \u00a0\t\ufeff\r\n\v\f\u1680\u2000\u200a\u202f\u205f ")
         for token in blanks:
@@ -517,21 +548,8 @@ class EvaluateFieldTests(unittest.TestCase):
         self.assertEqual((caught.exception.status, caught.exception.body), (401, {"error": "Invalid API Key."}))
 
 
-class MissingBrowserPartWarningTests(unittest.TestCase):
+class MissingBrowserPartWarningTests(FixtureServerTestCase):
     """0.4.0: one warning per process for a check sent without the browser part."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.server = HTTPServer(("127.0.0.1", 0), FixtureHandler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.endpoint = "http://127.0.0.1:%d" % cls.server.server_port
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join()
 
     def setUp(self):
         self.server.calls = []
@@ -600,8 +618,7 @@ class VersionTests(unittest.TestCase):
         pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
         self.assertRegex(pyproject, r'(?m)^name = "maskbreak"$')
         self.assertEqual(Sentinel.__module__, "maskbreak")
-        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), "0.6.1")
-        self.assertEqual(maskbreak.__version__, "0.6.1")
+        self.assertEqual(re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1), maskbreak.__version__)
 
 
 if __name__ == "__main__":
