@@ -17,7 +17,7 @@ imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
 only installs the `maskbreak` module.
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/maskbreak-labs/maskbreak-python/blob/v0.6.1/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/maskbreak/maskbreak-python/blob/v0.6.1/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -533,10 +533,10 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## Related
 
-- **Node.js SDK** — [`@sentinelsup/sdk`](https://github.com/maskbreak-labs/maskbreak-node) on npm
+- **Node.js SDK** — [`@sentinelsup/sdk`](https://github.com/maskbreak/maskbreak-node) on npm
 - [Test your connection](https://maskbreak.com/#scanner)
 - **API docs** — [docs.maskbreak.com/api](https://docs.maskbreak.com/api)
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/maskbreak-labs/maskbreak-python/blob/v0.6.1/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/maskbreak/maskbreak-python/blob/v0.6.1/LICENSE).

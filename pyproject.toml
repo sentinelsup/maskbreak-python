@@ -39,8 +39,8 @@ dependencies = []
 [project.urls]
 Homepage = "https://maskbreak.com"
 Documentation = "https://docs.maskbreak.com/api"
-Repository = "https://github.com/maskbreak-labs/maskbreak-python"
-Issues = "https://github.com/maskbreak-labs/maskbreak-python/issues"
+Repository = "https://github.com/maskbreak/maskbreak-python"
+Issues = "https://github.com/maskbreak/maskbreak-python/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["maskbreak"]
