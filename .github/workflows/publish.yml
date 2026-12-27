@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.repository == 'sentinelsup/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: github.repository == 'maskbreak-labs/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -89,7 +89,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.repository == 'sentinelsup/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: github.repository == 'maskbreak-labs/maskbreak-python' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
