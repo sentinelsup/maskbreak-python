@@ -12,6 +12,11 @@ pip install maskbreak
 
 **Migrating an existing app**
 
+The old `sentinelsup` package has moved to `maskbreak`. Versions 0.1.0,
+0.2.1 and 0.2.2 default to the former `sntlhq.com` domain. Upgrade before
+using a live key and check any custom endpoint settings. Standalone IP
+lookups have ended. Replace `lookup(ip)` with a [visitor check](#quick-start).
+
 Replace the `sentinelsup` dependency with `maskbreak` and update your Python
 imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
@@ -167,7 +172,7 @@ Use `checkout` or `account_recovery` as the event on a browser-backed check. The
 Include the signup email to check its domain against the disposable-domain feed.
 
 ```python
-result = sentinel.evaluate(event="signup", token=tok, email=data["email"])
+result = sentinel.evaluate(event="signup", token=tok, fingerprint_event_id=event_id, email=data["email"])
 if result.raw.get("email", {}).get("disposable"):
     ...  # burner domain — decision is escalated allow → review
 ```
@@ -495,7 +500,7 @@ final API base URL; the client does not retry automatically.
 from maskbreak import Sentinel, SentinelError
 
 try:
-    result = sentinel.evaluate(token=tok)
+    result = sentinel.evaluate(token=tok, fingerprint_event_id=event_id)
 except SentinelError as e:
     if e.status == 429:
         pass    # back off
