@@ -27,7 +27,7 @@ from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.6.2"
+__version__ = "0.6.3"
 
 # Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
@@ -332,10 +332,27 @@ class SetupScriptSeen(_PageReport, total=False):
     verified: Literal[False]
 
 
-class SetupStatus(TypedDict):
+class WorkspaceVerification(TypedDict):
+    scope: Literal["workspace"]
+    state: Literal["unscoped", "stale"]
+
+
+class FormVerification(TypedDict):
+    scope: Literal["form"]
+    state: Literal["pending", "stale", "incomplete", "verified"]
+    project_id: Optional[int]
+    event: Optional[Literal["signup", "login", "checkout"]]
+    origin: Optional[str]
+
+
+class _SetupScope(TypedDict, total=False):
+    verification: Union[WorkspaceVerification, FormVerification]
+
+
+class SetupStatus(_SetupScope):
     """The answer of ``GET /v1/setup`` (:meth:`Sentinel.setup_status`, since 0.4.0).
 
-    ``status`` is what the latest check showed: waiting (no check in the last 7 days, and none complete before), complete
+    ``status`` is what the latest check showed: waiting (no recent match or past workspace success), complete
     (both parts, live key), missing_network (no network token),
     network_unavailable (a token that could not be read), missing_device (no
     device check result), device_unavailable (a result that could not be
@@ -351,11 +368,13 @@ class SetupStatus(TypedDict):
                     "missing_device", "device_unavailable", "test_mode", "test_complete",
                     "ip_restricted", "rate_limited", "monthly_quota_exceeded",
                     "request_failed"]
-    complete: bool              # at least one complete live-key check has arrived
+    # A form needs a complete latest matching live check within seven days.
+    # Workspace history counts any complete live check, however old.
+    complete: bool
     message: str                # what the latest check showed, in words
     next_step: Optional[str]    # what to do next, or None
     last_check_at: Optional[str]     # ISO 8601
-    complete_checks: int
+    complete_checks: int        # last 48 matching live checks in seven days, or workspace lifetime total
     last_complete_at: Optional[str]  # ISO 8601
     website: SetupWebsite
     script_seen: Optional[SetupScriptSeen]
@@ -675,9 +694,8 @@ class Sentinel:
     def setup_status(self) -> SetupStatus:
         """Whether your integration's checks arrive complete, and what to fix next.
 
-        Wraps ``GET /v1/setup`` (since 0.4.0). Submit your form once, then call
-        it: it says whether that check arrived with both parts and, when not,
-        what to change. Works with the live key and the test key.
+        Wraps ``GET /v1/setup`` (since 0.4.0). A project key checks the latest
+        matching live visit. A workspace key returns history across the workspace.
 
         Returns:
             The :class:`SetupStatus` dict, including any extra fields sent by the API.

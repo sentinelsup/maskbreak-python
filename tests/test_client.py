@@ -530,6 +530,7 @@ class EvaluateFieldTests(FixtureServerTestCase):
 
     def test_setup_status_gets_v1_setup_with_the_key_and_returns_the_answer_as_is(self):
         answer = {"status": "missing_device", "complete": True, "message": "A check arrived, but the browser part is missing.",
+                  "verification": {"scope": "workspace", "state": "unscoped"},
                   "next_step": "Send sentinel_fp as fingerprintEventId.", "last_check_at": "2026-10-27T10:00:00.000Z",
                   "complete_checks": 1, "last_complete_at": "2026-10-27T09:51:00.000Z",
                   "website": {"confirmed": True, "origin": "https://shop.example"},
@@ -542,6 +543,12 @@ class EvaluateFieldTests(FixtureServerTestCase):
         self.assertEqual((method, path, body), ("GET", "/v1/setup", b""))
         self.assertEqual(headers["Authorization"], "Bearer sk_live_fields")
         self.assertEqual(headers["User-Agent"], "maskbreak-python/" + maskbreak.__version__)
+        self.assertIn("verification", maskbreak.SetupStatus.__annotations__)
+        answer.update(complete=False, website={"confirmed": False, "origin": None}, script_seen=None,
+                      verification={"scope": "form", "state": "incomplete", "project_id": 7,
+                                    "event": "signup", "origin": "https://shop.example"})
+        self.server.reply = (200, json.dumps(answer).encode(), {})
+        self.assertEqual(self.client.setup_status(), answer)
         self.server.reply = (401, b'{"error":"Invalid API Key."}', {})
         with self.assertRaises(SentinelError) as caught:
             self.client.setup_status()

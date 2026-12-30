@@ -6,6 +6,7 @@ Run:
     python flask_signup_guard.py
 """
 
+import json
 import os
 from flask import Flask, abort, jsonify, request
 
@@ -17,19 +18,26 @@ sentinel = Sentinel()  # reads MASKBREAK_API_KEY (older SENTINEL_KEY still works
 
 @app.route("/signup", methods=["POST"])
 def signup() -> object:
-    payload = request.get_json(force=True) or {}
-    email = (payload.get("email") or "").strip().lower()
-    # What Sentinel.collect() returns ("token"), or the field the script fills in a form ("monocle").
-    token = payload.get("token") or payload.get("monocle")
-
-    if not email:
+    payload = request.get_json(silent=True) or request.form
+    email = payload.get("email") if isinstance(payload, dict) else None
+    if not isinstance(email, str) or not email.strip():
         abort(400, "missing email")
+    # Accept both Sentinel.collect() JSON and the script's native form fields.
+    token = payload.get("token") or payload.get("monocle")
+    probe = payload.get("browserProbe") or payload.get("sentinel_probe")
+    if isinstance(probe, dict):
+        probe = json.dumps(probe, separators=(",", ":"))
 
     # No token (a blocked collector) raises SentinelError too: it lands in the fallback below.
     try:
-        result = sentinel.evaluate(event="signup", token=token,
-                                   fingerprint_event_id=payload.get("fingerprintEventId"),
-                                   email=email)
+        result = sentinel.evaluate(
+            event="signup",
+            token=token,
+            fingerprint_event_id=payload.get("fingerprintEventId") or payload.get("sentinel_fp"),
+            browser_probe=probe,
+            tz=payload.get("tz") or payload.get("sentinel_tz"),
+            email=email.strip().lower(),
+        )
     except SentinelError as e:
         # Explicit fail-open demo policy; do not reuse for sensitive mutations.
         app.logger.warning("Sentinel unavailable: %s", e)

@@ -22,7 +22,7 @@ imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
 only installs the `maskbreak` module.
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.2/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.3/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -144,8 +144,7 @@ def signup():
 **3. Submit your form once.** Run your app where you can open the page, on
 your computer or on your site, and submit the form once. The first check then
 appears in the dashboard (Get started page and Visit log), and
-[`sentinel.setup_status()`](#check-your-setup) says whether it arrived complete
-and what to fix.
+[`sentinel.setup_status()`](#check-your-setup) shows setup details for your key.
 
 This is a handler fragment, not a complete signup implementation. Route `review`
 to your verification/review flow; only `allow` is an approval. Keep API keys on
@@ -349,8 +348,12 @@ def login():
 
 ## Check your setup
 
-After you submit your form once, `setup_status()` (`GET /v1/setup`) tells you
-whether the check arrived complete and what to fix:
+Submit your form once, then call `setup_status()` (`GET /v1/setup`).
+A project key automatically checks that project. To confirm your submission,
+look for `verification.scope` of `form` and `verification.state` of `verified`.
+Match the project, event, origin and `last_check_at` to your submission.
+A workspace key returns history that can include an older check or another
+project. To select a specific form, use the [setup API](https://docs.maskbreak.com/api/setup).
 
 ```python
 setup = sentinel.setup_status()
@@ -361,11 +364,12 @@ if setup["next_step"]:
 
 | Key | What it says |
 |---|---|
-| `status` | What the latest check showed: `waiting` (no check in the last 7 days, and none complete before), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no device check result), `device_unavailable` (a result that could not be read), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
-| `complete` | At least one complete live-key check has arrived |
+| `status` | What the latest check showed: `waiting` (no matching visit in seven days, or no recent workspace activity and no past success), `complete` (both parts, live key), `missing_network` (no network token), `network_unavailable` (a token that could not be read), `missing_device` (no device check result), `device_unavailable` (a result that could not be read), `test_mode` (a test token, or the test key without both parts), `test_complete` (the test key with both parts: swap in the live key), `ip_restricted`, `rate_limited` (an hourly limit; no account has one since 29 October 2026), `monthly_quota_exceeded` (this month's checks are used up: `next_step` links to the plan that raises the allowance) or `request_failed` |
+| `verification` | Form states are `pending` (no match), `stale` (too old), `incomplete` and `verified`. Workspace history is `unscoped` or `stale`. |
+| `complete` | For a form, the latest matching live check was complete and less than seven days old. For workspace history, at least one live check was ever complete. |
 | `message` / `next_step` | What the latest check showed, and what to do next (`None` when nothing is left) |
-| `last_check_at`, `complete_checks`, `last_complete_at` | When the latest check arrived, how many complete ones did, and when the latest of those did |
-| `website` | `{"confirmed", "origin"}`: the website the first complete check came from |
+| `last_check_at`, `complete_checks`, `last_complete_at` | Times of the latest check and latest complete check. The count covers the last 48 matching live checks in seven days for forms, or the lifetime total for workspace history. |
+| `website` | `{"confirmed", "origin"}`: the public website confirmed by a complete check in this scope |
 | `script_seen` | Unverified page report (`origin, at, verified=False`) matching an independently confirmed website, or `None`. Use a live check to verify installation. |
 | `site_id`, `key_type`, `docs` | Your site ID, which key made the call (`live` or `test`), and a link to the guide |
 
@@ -532,4 +536,4 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.2/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.3/LICENSE).
