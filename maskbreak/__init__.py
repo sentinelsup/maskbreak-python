@@ -22,12 +22,27 @@ import time
 import warnings
 from dataclasses import dataclass, field
 from http import client
-from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast
+from typing import Any, Dict, List, Literal, Optional, TypedDict, Union, cast, get_args
 from urllib import error, request
 
 DEFAULT_ENDPOINT = "https://maskbreak.com"
 DEFAULT_TIMEOUT = 5.0
-__version__ = "0.6.3"
+__version__ = "0.7.0"
+
+_ATTEMPT = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+SignupBrowser = Literal[
+    "iphone_safari", "ios_safari", "ios_chrome", "ios_other", "android_chrome",
+    "android_other", "chrome", "safari", "firefox", "other",
+]
+_SIGNUP_BROWSERS = get_args(SignupBrowser)
+
+
+class SignupTiming(TypedDict):
+    """Whole milliseconds from submission to sending the signup request."""
+
+    browser: SignupBrowser
+    waitMs: int
+
 
 # Action labels recorded with a check. Reject unknown names before sending.
 _EVENTS = ("login", "signup", "password_change", "verification", "logout", "account_change", "checkout", "account_recovery")
@@ -513,6 +528,8 @@ class Sentinel:
         browser_probe: Optional[str] = None,
         project_id: Optional[int] = None,
         site_id: Optional[str] = None,
+        attempt_id: Optional[str] = None,
+        signup_timing: Optional[SignupTiming] = None,
     ) -> EvaluateResult:
         """Evaluate a visitor session for fraud signals.
 
@@ -534,6 +551,8 @@ class Sentinel:
                 key, the ``account`` object (account network).
             email: Optional signup email for the disposable-domain check
                 (``email.disposable``).
+            attempt_id: Registered UUID v4 for this signup, login or checkout.
+            signup_timing: Optional signup form timing with browser and waitMs.
             tz: The visitor's IANA time zone (``tz`` from Sentinel.collect(), or
                 the form's sentinel_tz field). Adds ``timezone`` when recognised.
             phone: Deprecated. Accepted for compatibility and never sent.
@@ -625,6 +644,18 @@ class Sentinel:
                     raise SentinelError(f"Sentinel.evaluate: agent_request.{name} must be a non-empty, single-line string.")
                 request_fields[name] = component
             payload["agentRequest"] = request_fields
+        if _given(attempt_id):
+            if (not isinstance(attempt_id, str) or not _ATTEMPT.fullmatch(attempt_id) or
+                    picked.get("event") not in ("signup", "login", "checkout")):
+                raise SentinelError("Sentinel.evaluate: attempt_id requires a registered UUID v4 and its signup, login or checkout event.")
+            payload["attemptId"] = attempt_id
+        if _given(signup_timing):
+            browser = signup_timing.get("browser") if isinstance(signup_timing, dict) else None
+            wait_ms = signup_timing.get("waitMs") if isinstance(signup_timing, dict) else None
+            if (picked.get("event") != "signup" or browser not in _SIGNUP_BROWSERS or
+                    not isinstance(wait_ms, int) or isinstance(wait_ms, bool) or not 0 <= wait_ms <= 9007199254740991):
+                raise SentinelError("Sentinel.evaluate: signup_timing requires a signup event, browser family and nonnegative integer waitMs.")
+            payload["signupTiming"] = {"browser": browser, "waitMs": wait_ms}
         if _given(project_id):
             if not isinstance(project_id, int) or isinstance(project_id, bool) or project_id < 1:
                 raise SentinelError("Sentinel.evaluate: project_id must be a positive integer.")

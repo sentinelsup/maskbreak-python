@@ -391,6 +391,28 @@ class EvaluateFieldTests(FixtureServerTestCase):
         for invalid in (0, -1, 1.5, True, "2"):
             self.assertIsNone(EvaluateResult(device={"mask_id_times_seen": invalid}).mask_id_times_seen)
 
+    def test_registered_attempt_and_signup_timing_survive_retry(self):
+        self.server.reply = (200, json.dumps({"decision": "allow"}).encode(), {})
+        attempt = "124e4567-e89b-42d3-a456-426614174000"
+        timing = {"browser": "ios_safari", "waitMs": 380}
+        for _ in range(2):
+            self.client.evaluate("tok", fingerprint_event_id="evt", event="signup", attempt_id=attempt,
+                                 signup_timing=dict(timing, password="omit"))
+            self.assertEqual(self.body(), {"token": "tok", "fingerprintEventId": "evt", "event": "signup",
+                                           "attemptId": attempt, "signupTiming": timing})
+        for event in ("login", "checkout"):
+            self.client.evaluate("tok", event=event, attempt_id=attempt)
+            self.assertEqual(self.body(), {"token": "tok", "event": event, "attemptId": attempt})
+        with self.assertRaisesRegex(SentinelError, "attempt_id"):
+            self.client.evaluate("tok", event="signup", attempt_id="bad")
+        with self.assertRaisesRegex(SentinelError, "attempt_id"):
+            self.client.evaluate("tok", event="logout", attempt_id=attempt)
+        with self.assertRaisesRegex(SentinelError, "signup_timing"):
+            self.client.evaluate("tok", event="login", signup_timing=timing)
+        for invalid in (dict(browser="unknown"), dict(waitMs=-1), dict(waitMs=1.5), dict(waitMs=True)):
+            with self.assertRaisesRegex(SentinelError, "signup_timing"):
+                self.client.evaluate("tok", event="signup", signup_timing=dict(timing, **invalid))
+
     def test_agent_request_only_forwards_web_bot_auth_components(self):
         request = {"host": "shop.example", "signatureAgent": '"https://agent.example"',
                    "signatureInput": 'sig=("@authority")', "signature": "sig=:YWJjZA==:",

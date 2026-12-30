@@ -22,7 +22,7 @@ imports to `from maskbreak import Sentinel, SentinelError`. Keep your existing
 `Sentinel()` calls and `MASKBREAK_API_KEY` configuration. The new distribution
 only installs the `maskbreak` module.
 
-[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.3/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
+[First visitor check](#quick-start) · [Flask signup guard](https://github.com/sentinelsup/maskbreak-python/blob/v0.7.0/examples/flask_signup_guard.py) · [Test your integration](#testing) · [Integration guide](https://maskbreak.com/integrate.md)
 
 ## Quick start
 
@@ -398,6 +398,8 @@ The keyword-only arguments, each sent under the API's own name and only when giv
 |---|---|---|
 | `tz` | `tz` | The visitor's IANA time zone |
 | `event` | `event` | `login`, `signup`, `password_change`, `verification`, `logout`, `account_change`, `checkout` or `account_recovery`; `account_id` is optional. With `password_change`, `verification`, `logout` or `account_change`, `token` may be left out |
+| `attempt_id` | `attemptId` | UUID v4 registered by your server with a full-scope live key. Use the matching signup, login or checkout event. A retry must reuse the same ID and inputs. |
+| `signup_timing` | `signupTiming` | Optional on signup. For example, `{"browser": "ios_safari", "waitMs": 380}` measures whole milliseconds from submit to sending the request. |
 | `login_succeeded` | `loginSucceeded` | With `login`: `True` or `False` |
 | `succeeded` | `succeeded` | With `password_change` or `verification`: `True` or `False` (absent means pending) |
 
@@ -536,4 +538,4 @@ Visitor checks can identify VPNs, proxies and cloud hosting. When known, the res
 
 ## License
 
-MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.6.3/LICENSE).
+MIT © [Sentinel Edge Networks LTD](https://maskbreak.com). See [LICENSE](https://github.com/sentinelsup/maskbreak-python/blob/v0.7.0/LICENSE).
